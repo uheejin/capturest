@@ -1,0 +1,232 @@
+import { CLIENT_ID, MAX_WIDTH, MAX_BYTES, MAX_FILES } from './config.js';
+import { UNSORTED as U, esc, parseTags, store, pool } from './util.js';
+import * as drive from './drive.js';
+import { ai } from './ai.js';
+
+const $ = s => document.querySelector(s), D = $('#dlg');
+const PAGE = 60;
+let pins = store.get('pins') || [], view = 'home', filter = new Set(), board = null, q = '', sort = 'count', sel = null;
+let shown = PAGE, loading = false, busy = false, notice = '', cur, yes, files = [], results = [];
+
+/* ---- 데이터 ---- */
+const has = (p, t) => (t === U ? !p.tags.length : p.tags.includes(t));
+const unsorted = () => pins.filter(p => !p.tags.length);
+const counts = () => { const m = new Map(); pins.forEach(p => p.tags.forEach(t => m.set(t, (m.get(t) || 0) + 1))); return [...m].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0], 'ko')); };
+const keep = () => store.set('pins', pins);
+const plural = n => n.toLocaleString('ko');
+
+/* ---- 사진 불러오기(보일 때만) ---- */
+const urls = new Map(), waiting = []; let active = 0;
+const io = new IntersectionObserver(es => es.forEach(e => { if (e.isIntersecting) { io.unobserve(e.target); show(e.target); } }), { rootMargin: '600px' });
+function show(im) {
+  const id = im.dataset.img, u = urls.get(id);
+  if (u) { urls.delete(id); urls.set(id, u); im.src = u; im.classList.add('on'); } else { waiting.push(im); pump(); }
+}
+async function pump() {
+  while (active < 6 && waiting.length) {
+    const im = waiting.shift(); if (!im.isConnected) continue;
+    active++;
+    drive.imageBlob(im.dataset.img).then(b => { if (!urls.has(im.dataset.img)) urls.set(im.dataset.img, URL.createObjectURL(b)); if (im.isConnected) show(im); trim(); }).catch(() => {}).finally(() => { active--; pump(); });
+  }
+}
+function trim() { if (urls.size < 400) return; const used = new Set([...document.querySelectorAll('img[data-img]')].map(i => i.dataset.img)); for (const [id, u] of urls) { if (urls.size < 300) break; if (!used.has(id)) { URL.revokeObjectURL(u); urls.delete(id); } } }
+const img = (p, cls = '') => { return `<img ${cls && `class="${cls}"`} data-img="${esc(p.id)}" alt="${esc(p.tags.join(', ') || U)} 핀">`; };
+const watch = root => root.querySelectorAll('img[data-img]:not(.on)').forEach(i => (urls.has(i.dataset.img) ? show(i) : io.observe(i)));
+
+/* ---- 화면 ---- */
+const cols = () => (innerWidth < 700 ? 2 : innerWidth < 1040 ? 3 : 4);
+const check = '<svg class="ic" viewBox="0 0 24 24" style="color:#fff;width:18px"><path d="m5 12 5 5 9-10"/></svg>';
+const gear = '<svg class="ic" viewBox="0 0 24 24"><path d="M4 7h9M19 7h1M4 17h1M11 17h9"/><circle cx="16" cy="7" r="3"/><circle cx="8" cy="17" r="3"/></svg>';
+const card = p => `<button class="pin" data-a="pin" data-id="${esc(p.id)}" style="aspect-ratio:${+p.w || 3}/${+p.h || 4}" ${sel ? `aria-pressed="${sel.has(p.id)}"` : ''}>${img(p)}<span class="tags" ${p.tags.length ? '' : 'hidden'}>${p.tags.map(t => `<span>#${esc(t)}</span>`).join('')}</span>${sel ? `<i>${sel.has(p.id) ? check : ''}</i>` : ''}</button>`;
+function masonry(list, empty = '아직 핀이 없어요.') {
+  if (!list.length) return `<p class="empty">${loading ? '드라이브에서 불러오는 중이에요.' : empty}</p>`;
+  const c = Array.from({ length: cols() }, () => ({ h: 0, x: [] }));
+  list.slice(0, shown).forEach(p => { const m = c.reduce((a, b) => (b.h < a.h - .01 ? b : a)); m.x.push(p); m.h += (p.h / p.w || 1.3) + .05; });
+  return `<div class="grid">${c.map(o => `<div class="col">${o.x.map(card).join('')}</div>`).join('')}</div>${list.length > shown ? '<div id="more"></div>' : ''}`;
+}
+const banner = () => (notice || !drive.connected() ? `<div class="msg"><span>${esc(notice || '사진을 올리거나 고치려면 드라이브에 연결하세요.')}</span><button data-a="${drive.connected() ? 'reload' : 'login'}">${drive.connected() ? '다시 시도' : '연결'}</button></div>` : '');
+function start() {
+  return `<div class="start"><img src="icon-192.png" alt=""><h1>캡처레스트</h1>${CLIENT_ID
+    ? `<p>${esc(notice || '사진과 태그는 내 구글드라이브에만 저장돼요. 이 앱은 자기가 올린 파일만 볼 수 있어요.')}</p><button class="red" data-a="login">구글드라이브 연결</button>`
+    : '<p>아직 구글 연결 설정이 안 됐어요. config.js에 클라이언트 ID를 넣어 주세요.</p>'}</div>`;
+}
+function home() {
+  const u = unsorted().length, all = !filter.size, list = pins.filter(p => all || [...filter].some(t => has(p, t)));
+  const chip = (t, l, n, on) => `<button data-a="chip" data-t="${esc(t)}" aria-pressed="${on}">${esc(l)}<small>${plural(n)}</small></button>`;
+  return `${banner()}<header class="row sp"><h1>캡처레스트</h1><button class="red" data-a="upload">+ 핀 올리기</button></header>
+  <div class="chips" id="chips">${chip('', '전체', pins.length, all)}${counts().map(([t, n]) => chip(t, '#' + t, n, filter.has(t))).join('')}${u ? chip(U, U, u, filter.has(U)) : ''}</div>
+  <div class="row sp info"><span>핀 ${plural(list.length)}개</span><button class="line" data-a="aipick" ${u ? '' : 'disabled'}>AI 태그 정리${u ? ` (${plural(u)})` : ''}</button></div>${masonry(list, '첫 핀을 올려 보세요.')}`;
+}
+const term = () => q.trim().replace(/^#/, '').toLowerCase();
+function boardsHtml() {
+  let c = counts(); const s = term(), u = unsorted();
+  if (sort === 'name') c.sort((a, b) => a[0].localeCompare(b[0], 'ko'));
+  if (u.length) c.push([U, u.length]);
+  if (s) c = c.filter(([t]) => t.toLowerCase().includes(s));
+  const f = s ? pins.filter(p => (p.tags.join(' ') + ' ' + p.memo).toLowerCase().includes(s)) : [];
+  return `${c.length ? `<div class="boards">${c.map(([t, n]) => { const x = pins.filter(p => has(p, t)); return `<button class="board" data-a="board" data-t="${esc(t)}"><span class="col3">${[0, 1, 2].map(i => (x[i] ? img(x[i]) : '<span></span>')).join('')}</span><b>${esc(t)}</b><small>핀 ${plural(n)}개</small></button>`; }).join('')}</div>` : ''}${f.length ? `<h2 style="margin:28px 0 12px">핀 ${plural(f.length)}개</h2>${masonry(f)}` : ''}${!c.length && !f.length ? `<p class="empty">${s ? '찾는 보드나 핀이 없어요.' : '핀에 태그를 달면 보드가 생겨요.'}</p>` : ''}`;
+}
+const saved = () => `${banner()}<header class="row sp"><h1>저장됨</h1><button class="icon" data-a="settings" aria-label="설정">${gear}</button></header>
+  <div style="margin:14px 0 10px"><input id="q" type="search" placeholder="보드, 핀 검색" aria-label="보드, 핀 검색" value="${esc(q)}"></div>
+  <div class="row"><button data-a="sort" data-t="count" aria-pressed="${sort === 'count'}">많은 순</button><button data-a="sort" data-t="name" aria-pressed="${sort === 'name'}">이름순</button></div><div id="res">${boardsHtml()}</div>`;
+const inBoard = () => pins.filter(p => has(p, board));
+function inside() {
+  const l = inBoard(), off = sel?.size ? '' : 'disabled';
+  return `${banner()}<header class="row sp"><button data-a="back">← 보드로</button><button data-a="select" class="${sel ? 'dark' : ''}">${sel ? '선택 취소' : '일괄 선택'}</button></header><h1 style="margin:18px 0 2px">${esc(board)}</h1><p class="info" style="margin:0">핀 ${plural(l.length)}개</p>${masonry(l)}
+  ${sel ? `<div style="height:90px"></div><div class="bar"><span>${plural(sel.size)}장 선택</span><button data-a="all">${sel.size === l.length ? '전체 해제' : '전체 선택'}</button><button data-a="addtag" ${off}>태그 추가</button>${board === U ? `<button data-a="aiask" ${off}>AI 태그 정리</button>` : `<button data-a="untag" ${off}>태그 삭제</button>`}<button class="red" data-a="delsel" ${off}>사진 삭제</button></div>` : ''}`;
+}
+const moreIo = new IntersectionObserver(es => { if (es.some(e => e.isIntersecting)) { shown += PAGE; draw(); } }, { rootMargin: '1200px' });
+function draw(top) {
+  if (top) shown = PAGE;
+  if (board && !pins.some(p => has(p, board))) { board = null; sel = null; top = 1; }
+  for (const t of filter) if (!pins.some(p => has(p, t))) filter.delete(t);
+  const app = $('#app'), first = !pins.length && !drive.connected();
+  if (first || !CLIENT_ID) { app.innerHTML = start(); $('#nav').hidden = true; return; }
+  const x = $('#chips')?.scrollLeft, y = scrollY, typing = document.activeElement?.id === 'q';
+  app.innerHTML = view === 'home' ? home() : board ? inside() : saved();
+  if ($('#chips')) $('#chips').scrollLeft = x || 0;
+  if (typing && $('#q')) { $('#q').focus(); $('#q').setSelectionRange(q.length, q.length); }
+  $('#nav').hidden = !!sel;
+  document.querySelectorAll('#nav button').forEach(b => (b.dataset.a === view ? b.setAttribute('aria-current', 'page') : b.removeAttribute('aria-current')));
+  scrollTo(0, top ? 0 : y); after(app);
+}
+function after(root) { watch(root); moreIo.disconnect(); const m = $('#more'); if (m) moreIo.observe(m); }
+
+/* ---- 알림과 창 ---- */
+let tt; const toast = m => { const e = $('#toast'); e.textContent = m; try { if (e.matches(':popover-open')) e.hidePopover(); e.showPopover(); } catch {} e.classList.add('on'); clearTimeout(tt); tt = setTimeout(() => e.classList.remove('on'), 3200); };
+const open = h => { D.innerHTML = `<div class="box">${h}</div>`; if (!D.open) D.showModal(); D.focus(); D.scrollTop = 0; watch(D); };
+const foot = (...b) => `<div class="row wrap" style="justify-content:flex-end">${b.join('')}</div>`;
+const cancel = '<button data-a="close">취소</button>';
+const sug = id => `<div class="edit">${counts().slice(0, 20).map(([t]) => `<button data-a="add" data-for="${id}" data-t="${esc(t)}">#${esc(t)}</button>`).join('')}</div>`;
+const progress = (title, n, max) => { const p = $('#pg'); if (p && D.open) { p.value = n; $('#pn').textContent = `${n} / ${max}`; } else open(`<h2>${title}</h2><progress id="pg" max="${max}" value="${n}"></progress><p id="pn">${n} / ${max}</p><p>끝날 때까지 앱을 닫지 마세요.</p>`); };
+// 저장 작업 공통: 겹쳐 누르기 방지, 오류 안내
+async function work(fn) {
+  if (busy) return; busy = true; D.querySelectorAll('button').forEach(b => { b.disabled = true; });
+  try { await fn(); } catch (e) { console.error(e); if (D.open) D.close(); if (e instanceof drive.AuthError) notice = ''; toast(e.message || '문제가 생겼어요.'); draw(); }
+  finally { busy = false; D.querySelectorAll('button').forEach(b => { b.disabled = false; }); }
+}
+// 연결이 곧 끊길 상태면 작업을 시작하기 전에 먼저 다시 연결한다
+function ready() { if (drive.connected(5)) return true; open(`<h2>드라이브에 다시 연결해 주세요</h2><p>구글 연결은 보안 때문에 1시간마다 끝나요. 연결한 뒤 이어서 할 수 있어요.</p>${foot(cancel, '<button class="red" data-a="login">연결</button>')}`); return false; }
+
+/* ---- 저장 ---- */
+// edits: Map(id -> {tags?, memo?}를 돌려주는 함수). 드라이브에 저장된 뒤에만 화면을 바꾼다.
+async function editPins(idList, fn) {
+  const changed = new Map();
+  await drive.change(map => idList.forEach(id => { const p = map.get(id); if (p) { Object.assign(p, fn(p)); changed.set(id, p); } }));
+  pins = pins.map(p => changed.get(p.id) || p); keep();
+  drive.syncDescriptions([...changed.values()]).then(n => { if (n) console.warn('설명 칸 갱신 실패', n); });
+  return changed.size;
+}
+async function removePins(idList) {
+  progress('사진을 삭제하고 있어요', 0, idList.length); let n = 0;
+  const r = await pool(idList, 4, async id => { await drive.removeImage(id); progress('', ++n, idList.length); return id; });
+  const gone = new Set(r.filter(x => !x.err).map(x => x.ok));
+  if (gone.size) { pins = pins.filter(p => !gone.has(p.id)); keep(); gone.forEach(drive.uncacheImage); await drive.change(m => gone.forEach(id => m.delete(id))); }
+  D.close(); sel = null; draw();
+  const bad = r.find(x => x.err); toast(bad ? `${gone.size}장을 삭제했고 ${idList.length - gone.size}장은 남았어요. ${bad.err.message}` : `사진 ${gone.size}장을 삭제했어요`);
+}
+async function shrink(f) {
+  const u = URL.createObjectURL(f);
+  try {
+    const im = new Image(); im.src = u; await im.decode();
+    const r = im.naturalHeight / im.naturalWidth; let w = Math.min(MAX_WIDTH, im.naturalWidth);
+    for (; w >= 80; w = Math.round(w * .8)) {
+      const c = document.createElement('canvas'); c.width = w; c.height = Math.max(1, Math.round(w * r));
+      const g = c.getContext('2d'); g.fillStyle = '#fff'; g.fillRect(0, 0, c.width, c.height); g.drawImage(im, 0, 0, c.width, c.height);
+      for (let k = .86; k > .45; k -= .1) {
+        const b = await new Promise(o => c.toBlob(o, 'image/jpeg', k));
+        if (b && b.size <= MAX_BYTES) { const o = { blob: b, w: c.width, h: c.height, name: f.name.replace(/\.[^.]*$/, '') + '.jpg' }; c.width = c.height = 0; return o; }
+      }
+      c.width = c.height = 0;
+    }
+    throw new Error('사진을 줄이지 못했어요.');
+  } finally { URL.revokeObjectURL(u); }
+}
+async function doUpload() {
+  const tags = parseTags($('#u-tags').value), list = files, total = list.length, at = Date.now(); let n = 0;
+  progress('핀을 올리고 있어요', 0, total);
+  const ids = await drive.newIds(total);
+  const r = await pool(list, 3, async (f, i) => {
+    const p = { id: ids[i], name: f.name, tags: [...tags], memo: '', at: new Date(at - i).toISOString(), w: f.w, h: f.h };
+    await drive.uploadImage(p, f.blob); await drive.cacheImage(p.id, f.blob); progress('', ++n, total); return p;
+  });
+  const done = r.filter(x => x.ok).map(x => x.ok);
+  if (done.length) { await drive.change(m => done.forEach(p => m.set(p.id, p))); pins = [...done, ...pins]; keep(); }
+  files = []; D.close(); view = 'home'; filter.clear(); draw(1);
+  const bad = r.find(x => x.err); toast(bad ? `${done.length}장을 올렸고 ${total - done.length}장은 실패했어요. ${bad.err.message}` : `핀 ${done.length}개를 올렸어요`);
+}
+async function refresh() {
+  if (!drive.connected() || loading) return;
+  loading = true; notice = ''; draw();
+  try { pins = await drive.load(); keep(); } catch (e) { console.error(e); notice = e.message; }
+  loading = false; if (sel) sel = new Set([...sel].filter(id => pins.some(p => p.id === id))); draw();
+}
+
+/* ---- 창 내용 ---- */
+const detail = p => { cur = p; open(`${img(p, 'hero')}<label>태그<input id="d-tags" value="${esc(p.tags.join(', '))}" placeholder="쉼표로 여러 개 입력"></label>${sug('d-tags')}<label>메모<textarea id="d-memo" rows="2" placeholder="기억할 내용">${esc(p.memo)}</textarea></label><div class="row sp"><button class="line" data-a="del1">삭제</button><div class="row"><button data-a="close">닫기</button><button class="red" data-a="save">저장</button></div></div>`); };
+const ask = (n, fn) => { yes = fn; open(`<h2>사진 ${plural(n)}장을 삭제할까요?</h2><p>구글드라이브의 파일까지 완전히 삭제되고, 휴지통에도 남지 않아요.</p>${foot(cancel, '<button class="red" data-a="yes">삭제</button>')}`); };
+const upload = () => { if (!ready()) return; files = []; open(`<h2>핀 올리기</h2><label class="drop"><input id="u-file" type="file" accept="image/*" multiple><span>앨범에서 사진 고르기</span><span style="color:var(--sub);font-weight:400;font-size:15px">한 번에 ${MAX_FILES}장까지, 용량은 자동으로 줄여요</span></label><div class="th" id="u-th"></div><label>태그<input id="u-tags" placeholder="비워 두면 미분류로 저장돼요"></label>${sug('u-tags')}${foot(cancel, '<button class="red" data-a="doup" id="u-go" disabled>올리기</button>')}`); };
+const settings = () => open(`<h2>설정</h2><p>구글드라이브 ${drive.connected() ? '연결됨' : '연결 끊김'}${store.get('email') ? ' · ' + esc(store.get('email')) : ''}</p><div class="row wrap"><button data-a="login">다시 연결</button><button data-a="logout">이 기기에서 연결 해제</button></div>
+  <label>Gemini API 키<input id="s-key" type="password" autocomplete="off" value="${esc(store.get('aiKey') || '')}" placeholder="AI 태그 정리를 쓸 때만 필요해요"></label><button data-a="models">모델 불러오기</button>
+  <label id="s-ml" ${store.get('aiModel') ? '' : 'hidden'}>AI 모델<select id="s-model">${store.get('aiModel') ? `<option>${esc(store.get('aiModel'))}</option>` : ''}</select></label>
+  <p style="font-size:15px">키는 이 기기에만 저장돼요. 결제를 연결하지 않은 프로젝트의 키를 쓰면 요금이 나오지 않아요.</p>${foot('<button data-a="close">닫기</button>', '<button class="red" data-a="savekey">저장</button>')}`);
+function aiAsk() {
+  if (sel.size > MAX_FILES) return toast(`AI에는 한 번에 ${MAX_FILES}장까지 보낼 수 있어요.`);
+  if (!store.get('aiKey') || !store.get('aiModel')) { settings(); return toast('먼저 Gemini API 키를 넣어 주세요.'); }
+  if (!ready()) return;
+  open(`<h2>사진 ${sel.size}장을 AI로 정리할까요?</h2><div class="th">${pins.filter(p => sel.has(p.id)).map(p => img(p)).join('')}</div><p class="warn">이 사진들은 ${ai.name}로 전송돼요. 무료 등급은 사진이 구글의 AI 개선에 쓰이거나 사람이 볼 수 있으니, 아기나 인물 사진이 있으면 취소하고 빼 주세요.</p><label>어떻게 나눌까요?<textarea id="a-req" rows="3" placeholder="예: 그리드참고, 인테리어, 카페로 나눠줘"></textarea></label>${sug('a-req')}${foot(cancel, '<button class="red" data-a="airun">보내고 정리하기</button>')}`);
+}
+async function aiRun() {
+  const list = pins.filter(p => sel.has(p.id)), request = $('#a-req').value.trim() || '사진 내용에 맞게 나눠줘';
+  progress('AI가 사진을 보고 있어요', 0, list.length);
+  const blobs = await pool(list, 4, p => drive.imageBlob(p.id)), bad = blobs.find(b => b.err); if (bad) throw bad.err;
+  const r = await ai.classify(blobs.map(b => b.ok), request, counts().map(c => c[0]), n => progress('', n, list.length));
+  if (r.error && !r.tags.length) throw r.error;
+  results = r.tags.map((t, i) => ({ p: list[i], t: t.map(x => [x, true]) }));
+  open(`<h2>이렇게 정리할까요?</h2><p>빼고 싶은 태그는 눌러서 끄세요.</p>${r.error ? `<p class="warn">${list.length}장 중 ${results.length}장만 정리됐어요. ${esc(r.error.message)}</p>` : ''}${results.map((o, i) => `<div class="res">${img(o.p)}<div class="edit">${o.t.map(([t], j) => `<button data-a="ait" data-i="${i}" data-j="${j}" aria-pressed="true">#${esc(t)}</button>`).join('') || '맞는 태그를 못 찾았어요'}</div></div>`).join('')}${foot(cancel, '<button class="red" data-a="aiok">적용</button>')}`);
+}
+
+/* ---- 버튼 동작 ---- */
+const A = {
+  home() { view = 'home'; sel = null; draw(1); }, saved() { view = 'saved'; board = null; sel = null; draw(1); },
+  login() { drive.login(); }, reload: refresh, upload, settings, aiask: aiAsk,
+  chip(b) { const t = b.dataset.t; t ? (filter.has(t) ? filter.delete(t) : filter.add(t)) : filter.clear(); shown = PAGE; draw(); },
+  pin(b) { const id = b.dataset.id; if (sel) { sel.has(id) ? sel.delete(id) : sel.add(id); draw(); } else detail(pins.find(p => p.id === id)); },
+  board(b) { board = b.dataset.t; draw(1); }, back() { board = null; sel = null; draw(1); }, sort(b) { sort = b.dataset.t; draw(); },
+  select() { sel = sel ? null : new Set(); draw(); },
+  all() { const l = inBoard(); sel = new Set(sel.size === l.length ? [] : l.map(p => p.id)); draw(); },
+  aipick() { view = 'saved'; board = U; sel = new Set(); draw(1); toast('AI에 보낼 사진만 골라 주세요. 아기·인물 사진은 빼는 게 좋아요.'); },
+  addtag() { if (ready()) open(`<h2>${plural(sel.size)}장에 태그 추가</h2><label>태그<input id="b-tags" placeholder="쉼표로 여러 개 입력"></label>${sug('b-tags')}${foot(cancel, '<button class="red" data-a="doadd">추가</button>')}`); },
+  doadd() { const t = parseTags($('#b-tags').value); if (!t.length) return toast('태그를 입력해 주세요.'); work(async () => { const n = await editPins([...sel], p => ({ tags: [...new Set([...p.tags, ...t])] })); D.close(); sel = null; draw(); toast(`${n}장에 태그를 달았어요`); }); },
+  untag() { if (!ready()) return; const t = board; work(async () => { toast('저장하고 있어요'); const n = await editPins([...sel], p => ({ tags: p.tags.filter(x => x !== t) })); sel = null; draw(); toast(`${n}장에서 #${t} 태그를 뺐어요`); }); },
+  delsel() { if (ready()) ask(sel.size, () => removePins([...sel])); }, del1() { const id = cur.id; if (ready()) ask(1, () => removePins([id])); },
+  yes() { const f = yes; work(f); }, close() { D.close(); },
+  save() { if (!drive.connected()) return toast('드라이브 연결이 끝났어요. 닫고 다시 연결해 주세요.'); const v = { tags: parseTags($('#d-tags').value), memo: $('#d-memo').value.trim() }; work(async () => { const n = await editPins([cur.id], () => v); D.close(); draw(); toast(n ? '저장했어요' : '이미 삭제된 사진이에요'); }); },
+  add(b) { const e = $('#' + b.dataset.for), t = b.dataset.t; if (e.id === 'a-req') { if (!e.value.includes(t)) e.value = e.value ? e.value + ', ' + t : t; } else { const l = parseTags(e.value); e.value = (l.includes(t) ? l.filter(x => x !== t) : [...l, t]).join(', '); } },
+  doup() { work(doUpload); }, airun() { work(aiRun); },
+  ait(b) { const x = results[b.dataset.i].t[b.dataset.j]; x[1] = !x[1]; b.setAttribute('aria-pressed', x[1]); },
+  aiok() { const m = new Map(results.map(o => [o.p.id, o.t.filter(x => x[1]).map(x => x[0])]).filter(x => x[1].length)); if (!m.size) return D.close(); work(async () => { const n = await editPins([...m.keys()], p => ({ tags: [...new Set([...p.tags, ...m.get(p.id)])] })); D.close(); sel = null; draw(); toast(`${n}장에 태그를 달았어요`); }); },
+  models() { const k = $('#s-key').value.trim(); if (!k) return toast('API 키를 먼저 넣어 주세요.'); work(async () => { const l = await ai.models(k); if (!l.length) throw new Error('쓸 수 있는 모델이 없어요.'); $('#s-model').innerHTML = l.map(m => `<option>${esc(m)}</option>`).join(''); $('#s-ml').hidden = false; }); },
+  savekey() { const k = $('#s-key').value.trim(), m = $('#s-model').value; if (k && !m) return toast('모델 불러오기를 눌러 주세요.'); store.set('aiKey', k || null); store.set('aiModel', k ? m : null); D.close(); toast('저장했어요'); },
+  logout() { drive.forget(); drive.clearCache(); location.replace(drive.homeUrl()); },
+};
+document.addEventListener('click', e => { if (busy) return; if (e.target === D) return D.close(); const b = e.target.closest('[data-a]'); if (b) A[b.dataset.a](b); });
+D.addEventListener('cancel', e => { if (busy) e.preventDefault(); });
+document.addEventListener('input', e => { if (e.target.id === 'q') { q = e.target.value; shown = PAGE; $('#res').innerHTML = boardsHtml(); after($('#res')); } });
+document.addEventListener('change', async e => {
+  if (e.target.id !== 'u-file') return;
+  const l = [...e.target.files], go = $('#u-go'), th = $('#u-th'), mine = files = []; let bad = 0; go.disabled = true; th.innerHTML = '';
+  for (const f of l.slice(0, MAX_FILES)) {
+    try { const o = await shrink(f); if (files !== mine) return; mine.push(o); const i = new Image(); i.src = URL.createObjectURL(o.blob); i.onload = () => URL.revokeObjectURL(i.src); i.alt = ''; th.append(i); } catch { bad++; }
+    go.textContent = `${mine.length}장 준비 중`;
+  }
+  if (files !== mine) return; go.textContent = `${mine.length}장 올리기`; go.disabled = !mine.length;
+  if (l.length > MAX_FILES || bad) { const m = document.createElement('p'); m.style.gridColumn = '1/-1'; m.textContent = (l.length > MAX_FILES ? `앞의 ${MAX_FILES}장만 골랐어요. ` : '') + (bad ? `${bad}장은 읽지 못했어요.` : ''); th.append(m); }
+});
+let lc = cols(); addEventListener('resize', () => { if (cols() !== lc) { lc = cols(); draw(); } });
+document.addEventListener('visibilitychange', () => { if (!document.hidden && !busy && !D.open && !sel) draw(); });
+
+notice = drive.finishLogin();
+draw(1); refresh();
+navigator.storage?.persist?.().catch(() => {});
+if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => {});
