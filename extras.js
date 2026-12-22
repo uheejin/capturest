@@ -2,7 +2,6 @@
 import { KR } from './kr.js';
 import { esc, store } from './util.js';
 import * as drive from './drive.js';
-import { DETAIL_SIZE } from './config.js';
 import { kakaoKey, searchPlaces, findPlaces } from './kakao.js';
 
 const COS = Math.cos(36 * Math.PI / 180);
@@ -56,7 +55,7 @@ export function createExtras(ctx) {
     });
   }
   // 여러 장 올리기: 사진마다 항목 하나. 자세한 내용은 수정에서 적는다. id를 사진 id로 만들어 다시 올려도 겹치지 않는다
-  const batch = (type, o) => ({ ...o, size: DETAIL_SIZE, send: (it, f) => drive.uploadPhoto(it.photo, f.blob, f.name.replace(/\.jpg$/, '')),
+  const batch = (type, o) => ({ ...o, send: (it, f) => drive.uploadPhoto(it.photo, f.blob, f.name.replace(/\.jpg$/, '')),
     async commit(done) { data = await drive.changeLists(d => { const have = new Set(d[type].map(x => x.id)); d[type].unshift(...done.filter(x => !have.has(x.id))); }); keep(); } });
   const placeJob = batch('places', { title: '장소 추가', fields: () => `<label>구분<select id="u-k"><option value="">${NONE.join(' ')}</option>${Object.entries(KIND).map(([k, t]) => `<option value="${k}" ${kind === k ? 'selected' : ''}>${t.join(' ')}</option>`).join('')}</select></label>`, read: () => val('u-k'),
     make: (f, k) => ({ id: 'p-' + f.id, at: f.at, photo: f.id, k, name: '', addr: '', rg: '', la: 0, ln: 0, hours: '', memo: '' }), after() { openId = ''; rg = ''; kind = ''; }, done: n => `장소 ${n}곳을 올렸어요` });
@@ -78,6 +77,7 @@ export function createExtras(ctx) {
     if (type === 'wishes') { put('shop', r.shop); put('price', r.price > 0 ? Math.round(r.price) : 0); put('g', r.group); return o; }
     if (KIND[r.kind]) put('k', r.kind);
     if (r.search) o.q = r.search.split('|').map(s => s.trim()).filter(Boolean).slice(0, 4);
+    if (r.text) o.txt = r.text;
     put('addr', regionOf(r.address) ? r.address : ''); if (o.addr && r.guess) o.guess = true; put('hours', r.hours); put('rg', regionOf(item.addr || r.address));
     // AI가 준 좌표는 대략값이라, 주소의 시·도 안에 들어올 때만 쓴다
     const rgn = item.rg || o.rg; if (!item.la && rgn && r.lat && r.lng && regionOf(r.address) === rgn && fits(r.lat, r.lng, rgn)) Object.assign(o, { la: +r.lat.toFixed(5), ln: +r.lng.toFixed(5), approx: true });
@@ -118,17 +118,24 @@ export function createExtras(ctx) {
     let err = null; const ids = new Set(list.map(p => p.id));
     if (list.length) { try { err = (await readPhotos('places', list)).error; } catch (e) { err = e; } if (err && !(kakaoKey() && lost().length)) throw err; }
     const go = kakaoKey() ? lost() : []; go.forEach(p => ids.add(p.id));
-    if (go.length) { const r = await locate(go); err ||= r.err; }
+    if (go.length) {
+      const r = await locate(go, !hasKey()); err ||= r.err; const left = lost().filter(p => go.some(g => g.id === p.id));
+      if (left.length && hasKey() && !r.err) {
+        progress('이름을 바로잡아 다시 찾고 있어요', 0, left.length); let names = [];
+        try { names = await ai.fixNames(left.map(p => ({ name: p.name, text: p.txt || p.memo || '' }))); } catch (e) { err ||= e; }
+        const again = await locate(left.map((p, i) => ({ ...p, q: [...new Set([...(names[i] || []), ...(p.q || [])])].slice(0, 8) })), true); err ||= again.err;
+      }
+    }
     const all = data.places.filter(p => ids.has(p.id)), ok = all.filter(p => (kakaoKey() ? !unsure(p) : p.rg)), bad = all.filter(p => !ok.includes(p)); draw();
     const msg = `${all.length}곳 중 ${ok.length}곳의 ${kakaoKey() ? '위치' : '지역'}를 찾았어요`.replace('지역를', '지역을');
     if (!bad.length && !err) { close(); return toast(msg + (kakaoKey() ? '' : '. 설정에 카카오 키를 넣으면 정확한 위치도 찾아요.')); }
-    const why = p => (!p.name ? '사진에서 가게 이름을 못 읽었어요.' : !kakaoKey() ? '지역을 알 수 없어요. 설정에 카카오 키를 넣으면 이름으로 찾아요.' : p.kx === 4 ? `카카오에 맞는 곳이 없어요. 검색어: ${[...new Set([p.name, ...(p.q || [])])].join(', ')}` : '아직 찾지 못했어요. 다시 해 주세요.');
+    const why = p => (!p.name ? '사진에서 가게 이름을 못 읽었어요.' : !kakaoKey() ? '지역을 알 수 없어요. 설정에 카카오 키를 넣으면 이름으로 찾아요.' : p.kx === 5 ? `카카오에 맞는 곳이 없어요. 검색어: ${[...new Set([p.name, ...(p.q || [])])].join(', ')}` : '아직 찾지 못했어요. 다시 해 주세요.');
     open(`<h2>${msg}</h2>${err ? `<p class="warn">${esc(err.message)}</p>` : ''}${bad.length ? `<p>누르면 이름이나 주소를 직접 고칠 수 있어요.</p><div class="klist">${bad.map(p => `<button data-a="pedit" data-id="${esc(p.id)}"><b>${esc(p.name || '이름 없음')}</b><small>${esc(why(p))}</small></button>`).join('')}</div>` : ''}${foot('<button class="red" data-a="close">확인</button>')}`);
   }
 
   /* ---- 카카오로 실제 위치 찾기 ---- */
   const unsure = p => !p.la || p.approx || p.guess;
-  const lost = () => data.places.filter(p => p.name && unsure(p) && p.kx !== 4);
+  const lost = () => data.places.filter(p => p.name && unsure(p) && p.kx !== 5);
   // 직접 적은 주소와 직접 놓은 핀은 바꾸지 않는다
   function fromKakao(p, x) {
     const o = { kurl: x.url }; if (x.typo) o.name = x.name; if (!p.k && x.k) o.k = x.k;
@@ -137,12 +144,13 @@ export function createExtras(ctx) {
     return o;
   }
   // 찾은 곳은 채우고, 못 찾은 곳도 kx로 표시해 되풀이해 찾지 않는다. 찾은 수를 돌려준다
-  async function locate(list) {
+  // last가 아니면 이름이 맞는 곳만 받고, 못 찾은 곳은 글자를 바로잡아 다시 찾을 기회를 남긴다
+  async function locate(list, last) {
     progress('카카오에서 위치를 찾고 있어요', 0, list.length); let n = 0;
-    const r = await pool(list, 3, async p => { const [x] = await findPlaces(p, regionOf); progress('', ++n, list.length); return x; });
+    const r = await pool(list, 3, async p => { const [x] = await findPlaces(p, regionOf); progress('', ++n, list.length); return x && (last || x.score) ? x : null; });
     const err = r.find(x => x.err)?.err; if (err && r.every(x => x.err)) throw err;
     let hit = 0;
-    data = await drive.changeLists(d => { hit = 0; r.forEach((x, i) => { const p = d.places.find(y => y.id === list[i].id); if (!p || x.err) return; if (x.ok) { Object.assign(p, fromKakao(p, x.ok)); hit++; } p.kx = 4; }); });
+    data = await drive.changeLists(d => { hit = 0; r.forEach((x, i) => { const p = d.places.find(y => y.id === list[i].id); if (!p || x.err) return; if (x.ok) { Object.assign(p, fromKakao(p, x.ok)); hit++; } if (x.ok || last) p.kx = 5; if (list[i].q) p.q = list[i].q; }); });
     keep(); return { hit, err };
   }
   let found = [];
@@ -153,6 +161,7 @@ export function createExtras(ctx) {
     try {
       const old = name === cur.name ? cur.q : []; // 지역이 달라도 후보에는 보여준다
       found = name ? await findPlaces({ name, q: old, addr, rg: regionOf(addr), guess: true }, regionOf) : await searchPlaces(addr);
+      if (name && hasKey() && !found.some(x => x.score)) { const [q] = await ai.fixNames([{ name, text: cur.txt || '' }]).catch(() => [[]]); const more = q.length ? await findPlaces({ name, q, addr, rg: regionOf(addr), guess: true }, regionOf) : []; if (more.length) found = more; }
       if (!box.isConnected) return; found = found.slice(0, 6);
       box.innerHTML = found.map((x, i) => `<button data-a="kpick" data-i="${i}"><b>${esc(x.name)}</b><small>${esc([x.cat, x.addr].filter(Boolean).join(' · '))}</small></button>`).join('') || '<p>카카오에 없는 이름이에요. 사진 속 이름과 글자가 같은지 확인해 주세요.</p>';
     } catch (e) { box.innerHTML = ''; toast(e.message); }
@@ -267,7 +276,7 @@ export function createExtras(ctx) {
     if (id === 'f-u') { const c = coordsOf(e.target.value), r = c && regionAt(...c); if (r) { tmp = { rg: r, la: c[0], ln: c[1] }; pick(); toast('링크에서 위치를 찾았어요'); } }
     if (id === 'x-photo' && e.target.files[0]) {
       const box = $('#x-prev');
-      try { const o = await shrink(e.target.files[0], DETAIL_SIZE); if (!box.isConnected) return; shot = o; const i = new Image(); i.className = 'prev'; i.alt = ''; i.src = URL.createObjectURL(o.blob); i.onload = () => URL.revokeObjectURL(i.src); box.replaceChildren(i); }
+      try { const o = await shrink(e.target.files[0]); if (!box.isConnected) return; shot = o; const i = new Image(); i.className = 'prev'; i.alt = ''; i.src = URL.createObjectURL(o.blob); i.onload = () => URL.revokeObjectURL(i.src); box.replaceChildren(i); }
       catch { toast('이 사진은 읽지 못했어요. 다른 사진을 골라 주세요.'); }
     }
   });
