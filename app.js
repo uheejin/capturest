@@ -6,7 +6,7 @@ import { createExtras } from './extras.js';
 
 const $ = s => document.querySelector(s), D = $('#dlg');
 const PAGE = 60;
-let pins = store.get('pins') || [], view = 'home', filter = new Set(), board = null, q = '', sort = 'count', sel = null;
+let pins = store.get('pins') || [], view = 'home', filter = new Set(), board = null, q = '', sort = 'count', sel = null, aiMode = false;
 let shown = PAGE, loading = false, busy = false, notice = '', cur, yes, files = [], results = [];
 
 /* ---- 데이터 ---- */
@@ -59,11 +59,11 @@ function start() {
     : '<p>아직 구글 연결 설정이 안 됐어요. config.js에 클라이언트 ID를 넣어 주세요.</p>'}</div>`;
 }
 function home() {
-  const u = unsorted().length, all = !filter.size, list = pins.filter(p => all || [...filter].some(t => has(p, t)));
+  const u = unsorted().length, all = !filter.size, list = inHome();
   const chip = (t, l, n, on) => `<button data-a="chip" data-t="${esc(t)}" aria-pressed="${on}">${esc(l)}<small>${plural(n)}</small></button>`;
-  return `${homeHead()}
+  return `${sel ? `${banner()}<header class="row sp"><h1>선택</h1>${selHead(list)}</header>` : homeHead()}
   <div class="chips" id="chips">${chip('', '전체', pins.length, all)}${counts().map(([t, n]) => chip(t, '#' + t, n, filter.has(t))).join('')}${u ? chip(U, U, u, filter.has(U)) : ''}</div>
-  <div class="row sp info"><span>핀 ${plural(list.length)}개</span><button class="line" data-a="aipick" ${u ? '' : 'disabled'}>선택</button></div>${masonry(list, '첫 핀을 올려 보세요.')}`;
+  <div class="row sp info"><span>핀 ${plural(list.length)}개</span>${sel ? '' : `<span class="row" style="gap:0"><button class="line" data-a="pick" ${list.length ? '' : 'disabled'}>선택</button><button class="line" data-a="aipick" ${u ? '' : 'disabled'}>AI 분류</button></span>`}</div>${masonry(list, '첫 핀을 올려 보세요.')}${selBar()}`;
 }
 const term = () => q.trim().replace(/^#/, '').toLowerCase();
 function boardsHtml() {
@@ -78,10 +78,19 @@ const saved = () => `${banner()}<header class="row sp"><h1>저장됨</h1></heade
   <div style="margin:14px 0 10px"><input id="q" type="search" placeholder="보드, 핀 검색" aria-label="보드, 핀 검색" value="${esc(q)}"></div>
   <div class="row"><button data-a="sort" data-t="count" aria-pressed="${sort === 'count'}">많은 순</button><button data-a="sort" data-t="name" aria-pressed="${sort === 'name'}">이름순</button></div><div id="res">${boardsHtml()}</div>`;
 const inBoard = () => pins.filter(p => has(p, board));
+const inHome = () => pins.filter(p => !filter.size || [...filter].some(t => has(p, t)));
+const scope = () => (view === 'home' ? inHome() : inBoard()); // 지금 화면에서 고를 수 있는 사진
+// 선택 화면의 위쪽 버튼과 아래쪽 막대. aiMode면 AI 태그 등록만, 아니면 태그 수정과 삭제만 나온다
+const selHead = l => `<div class="row tools">${sel ? `<button data-a="all">${sel.size && sel.size === allOf(l).length ? '전체 해제' : '전체 선택'}</button>` : ''}<button data-a="select" class="${sel ? 'dark' : ''}">${sel ? '선택 취소' : '일괄 선택'}</button></div>`;
+const allOf = l => (aiMode ? l.slice(0, MAX_FILES) : l);
+function selBar() {
+  if (!sel) return ''; const off = sel.size ? '' : 'disabled';
+  return `<div style="height:90px"></div><div class="bar"><span>${plural(sel.size)}장 선택</span>${aiMode ? `<button class="red" data-a="aiask" ${off}>AI 태그 등록</button>`
+    : `<button data-a="addtag" ${off}>${board === U && view !== 'home' ? '태그 추가' : '태그 수정'}</button>${view === 'home' || board === U ? '' : `<button data-a="untag" ${off}>태그 삭제</button>`}<button class="red" data-a="delsel" ${off}>사진 삭제</button>`}</div>`;
+}
 function inside() {
-  const l = inBoard(), off = sel?.size ? '' : 'disabled';
-  return `${banner()}<header class="row sp"><button data-a="back">← 보드로</button><div class="row tools">${sel ? `<button data-a="all">${sel.size === l.length ? '전체 해제' : '전체 선택'}</button>` : ''}<button data-a="select" class="${sel ? 'dark' : ''}">${sel ? '선택 취소' : '일괄 선택'}</button></div></header><h1 style="margin:18px 0 2px">${esc(board)}</h1><p class="info" style="margin:0">핀 ${plural(l.length)}개</p>${masonry(l)}
-  ${sel ? `<div style="height:90px"></div><div class="bar"><span>${plural(sel.size)}장 선택</span><button data-a="addtag" ${off}>태그 추가</button>${board === U ? `<button data-a="aiask" ${off}>AI 태그 정리</button>` : `<button data-a="untag" ${off}>태그 삭제</button>`}<button class="red" data-a="delsel" ${off}>사진 삭제</button></div>` : ''}`;
+  const l = inBoard();
+  return `${banner()}<header class="row sp"><button data-a="back">${aiMode && sel ? '← 홈으로' : '← 보드로'}</button>${selHead(l)}</header><h1 style="margin:18px 0 2px">${aiMode && sel ? 'AI 분류' : esc(board)}</h1><p class="info" style="margin:0">${aiMode && sel ? '미분류 ' : ''}핀 ${plural(l.length)}개</p>${masonry(l)}${selBar()}`;
 }
 const moreIo = new IntersectionObserver(es => { if (es.some(e => e.isIntersecting)) { shown += PAGE; draw(); } }, { rootMargin: '1200px' });
 function draw(top) {
@@ -205,14 +214,24 @@ const A = {
   food() { view = 'food'; sel = null; draw(1); }, wish() { view = 'wish'; sel = null; draw(1); },
   home() { view = 'home'; sel = null; draw(1); }, saved() { view = 'saved'; board = null; sel = null; draw(1); },
   login() { drive.login(); }, reload: refresh, upload, settings, aiask: aiAsk,
-  chip(b) { const t = b.dataset.t; t ? (filter.has(t) ? filter.delete(t) : filter.add(t)) : filter.clear(); shown = PAGE; draw(); },
+  chip(b) { const t = b.dataset.t; t ? (filter.has(t) ? filter.delete(t) : filter.add(t)) : filter.clear(); if (sel) { const ok = new Set(inHome().map(p => p.id)); sel = new Set([...sel].filter(id => ok.has(id))); } shown = PAGE; draw(); },
   pin(b) { const id = b.dataset.id; if (sel) { sel.has(id) ? sel.delete(id) : sel.add(id); draw(); } else detail(pins.find(p => p.id === id)); },
-  board(b) { board = b.dataset.t; draw(1); }, back() { board = null; sel = null; draw(1); }, sort(b) { sort = b.dataset.t; draw(); },
-  select() { sel = sel ? null : new Set(); draw(); },
-  all() { const l = inBoard(); sel = new Set(sel.size === l.length ? [] : l.map(p => p.id)); draw(); },
-  aipick() { view = 'saved'; board = U; sel = new Set(); draw(1); toast('AI에 보낼 사진만 골라 주세요. 아기·인물 사진은 빼는 게 좋아요.'); },
-  addtag() { if (ready()) open(`<h2>${plural(sel.size)}장에 태그 추가</h2><label>태그<input id="b-tags" placeholder="쉼표로 여러 개 입력"></label>${sug('b-tags')}${foot(cancel, '<button class="red" data-a="doadd">추가</button>')}`); },
-  doadd() { const t = parseTags($('#b-tags').value); if (!t.length) return toast('태그를 입력해 주세요.'); work(async () => { const n = await editPins([...sel], p => ({ tags: [...new Set([...p.tags, ...t])] })); D.close(); sel = null; draw(); toast(`${n}장에 태그를 달았어요`); }); },
+  board(b) { board = b.dataset.t; draw(1); }, back() { if (aiMode && sel) return A.home(); board = null; sel = null; draw(1); }, sort(b) { sort = b.dataset.t; draw(); },
+  select() { if (aiMode && sel) return A.home(); aiMode = false; sel = sel ? null : new Set(); draw(); },
+  pick() { aiMode = false; sel = new Set(); draw(); },
+  all() { const full = scope(), l = allOf(full); sel = new Set(sel.size === l.length ? [] : l.map(p => p.id)); draw(); if (sel.size && l.length < full.length) toast(`AI에는 한 번에 ${MAX_FILES}장까지라 앞의 ${MAX_FILES}장을 골랐어요.`); },
+  aipick() { aiMode = true; view = 'saved'; board = U; sel = new Set(); draw(1); toast('AI에 보낼 사진만 골라 주세요. 아기·인물 사진은 빼는 게 좋아요.'); },
+  // 고른 사진에 달린 태그를 보여주고, 끈 태그는 빼고 적은 태그는 더한다
+  addtag() {
+    if (!ready()) return; const m = new Map(); pins.forEach(p => { if (sel.has(p.id)) p.tags.forEach(t => m.set(t, (m.get(t) || 0) + 1)); });
+    open(`<h2>${plural(sel.size)}장의 태그 ${m.size ? '수정' : '추가'}</h2>${m.size ? `<div><b>지금 달린 태그</b><p style="font-size:15px;margin:2px 0 8px">누르면 고른 사진에서 빠져요.</p><div class="edit">${[...m].sort((a, b) => b[1] - a[1]).map(([t, n]) => `<button data-a="tagoff" data-t="${esc(t)}" aria-pressed="true">#${esc(t)} ${plural(n)}</button>`).join('')}</div></div>` : ''}<label>추가할 태그<input id="b-tags" placeholder="쉼표로 여러 개 입력"></label>${sug('b-tags')}${foot(cancel, '<button class="red" data-a="doadd">저장</button>')}`);
+  },
+  tagoff(b) { b.setAttribute('aria-pressed', b.getAttribute('aria-pressed') !== 'true'); },
+  doadd() {
+    const add = parseTags($('#b-tags').value), off = new Set([...D.querySelectorAll('[data-a=tagoff][aria-pressed=false]')].map(b => b.dataset.t));
+    if (!add.length && !off.size) return toast('바꿀 태그를 골라 주세요.');
+    work(async () => { const n = await editPins([...sel], p => ({ tags: [...new Set([...p.tags.filter(t => !off.has(t)), ...add])] })); D.close(); sel = null; draw(); toast(off.size ? `${n}장의 태그를 바꿨어요` : `${n}장에 태그를 달았어요`); });
+  },
   untag() { if (!ready()) return; const t = board; work(async () => { toast('저장하고 있어요'); const n = await editPins([...sel], p => ({ tags: p.tags.filter(x => x !== t) })); sel = null; draw(); toast(`${n}장에서 #${t} 태그를 뺐어요`); }); },
   delsel() { if (ready()) ask(sel.size, () => removePins([...sel])); }, del1() { const id = cur.id; if (ready()) ask(1, () => removePins([id])); },
   yes() { const f = yes; work(f); }, close() { D.close(); },
@@ -220,7 +239,7 @@ const A = {
   add(b) { const e = $('#' + b.dataset.for), t = b.dataset.t; if (e.id === 'a-req') { if (!e.value.includes(t)) e.value = e.value ? e.value + ', ' + t : t; } else { const l = parseTags(e.value); e.value = (l.includes(t) ? l.filter(x => x !== t) : [...l, t]).join(', '); } },
   doup() { work(doUpload); }, airun() { work(aiRun); },
   ait(b) { const x = results[b.dataset.i].t[b.dataset.j]; x[1] = !x[1]; b.setAttribute('aria-pressed', x[1]); },
-  aiok() { const m = new Map(results.map(o => [o.p.id, o.t.filter(x => x[1]).map(x => x[0])]).filter(x => x[1].length)); if (!m.size) return D.close(); work(async () => { const n = await editPins([...m.keys()], p => ({ tags: [...new Set([...p.tags, ...m.get(p.id)])] })); D.close(); sel = null; draw(); toast(`${n}장에 태그를 달았어요`); }); },
+  aiok() { const m = new Map(results.map(o => [o.p.id, o.t.filter(x => x[1]).map(x => x[0])]).filter(x => x[1].length)); if (!m.size) return D.close(); work(async () => { const n = await editPins([...m.keys()], p => ({ tags: [...new Set([...p.tags, ...m.get(p.id)])] })); D.close(); A.home(); toast(`${n}장에 태그를 달았어요`); }); },
   models() { const k = $('#s-key').value.trim(); if (!k) return toast('API 키를 먼저 넣어 주세요.'); work(async () => { const l = await ai.models(k); if (!l.length) throw new Error('쓸 수 있는 모델이 없어요.'); $('#s-model').innerHTML = l.map(m => `<option>${esc(m)}</option>`).join(''); $('#s-ml').hidden = false; }); },
   savekey() { const k = $('#s-key').value.trim(), m = $('#s-model').value; if (k && !m) return toast('모델 불러오기를 눌러 주세요.'); store.set('aiKey', k || null); store.set('aiModel', k ? m : null); store.set('kakaoKey', $('#s-kakao').value.trim() || null); D.close(); draw(); toast('저장했어요'); },
   logout() { drive.forget(); drive.clearCache(); location.replace(drive.homeUrl()); },
