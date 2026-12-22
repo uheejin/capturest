@@ -1,6 +1,6 @@
 // 구글드라이브 연결과 저장. 권한은 "이 앱이 만든 파일만"(drive.file).
 import { CLIENT_ID } from './config.js';
-import { store, sleep, parseTags, pool } from './util.js';
+import { store, sleep, parseTags, pool, fetchT } from './util.js';
 
 const API = 'https://www.googleapis.com/drive/v3/files';
 const UP = 'https://www.googleapis.com/upload/drive/v3/files';
@@ -36,8 +36,8 @@ async function req(url, opt = {}, okStatus = []) {
   for (let n = 0; ; n++) {
     if (!connected()) throw new AuthError('드라이브에 다시 연결해 주세요.');
     let r;
-    try { r = await fetch(url, { ...opt, headers: { ...opt.headers, Authorization: 'Bearer ' + store.get('token').t } }); }
-    catch { if (n < 3) { await sleep(500 * 2 ** n); continue; } throw new Error('인터넷 연결을 확인해 주세요.'); }
+    try { r = await fetchT(url, { ...opt, headers: { ...opt.headers, Authorization: 'Bearer ' + store.get('token').t } }); }
+    catch (e) { if (n < (e.timeout ? 1 : 3)) { await sleep(500 * 2 ** n); continue; } throw e; }
     if (r.ok || okStatus.includes(r.status)) return r;
     if (r.status === 401) { store.set('token', null); throw new AuthError('드라이브에 다시 연결해 주세요.'); }
     const body = await r.text();

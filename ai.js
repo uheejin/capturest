@@ -1,13 +1,13 @@
 // AI 분류. 다른 AI로 바꾸려면 같은 모양의 객체(models, classify)를 만들어 아래 ai에 넣으면 된다.
-import { store, parseTags } from './util.js';
+import { store, parseTags, fetchT } from './util.js';
 const BASE = 'https://generativelanguage.googleapis.com/v1beta/';
 const BATCH = 10;
 const b64 = blob => new Promise((ok, no) => { const r = new FileReader(); r.onload = () => ok(r.result.split(',')[1]); r.onerror = no; r.readAsDataURL(blob); });
 
 async function call(path, body, key = store.get('aiKey')) {
   let r;
-  try { r = await fetch(BASE + path, { method: body ? 'POST' : 'GET', headers: { 'x-goog-api-key': key, ...(body && { 'Content-Type': 'application/json' }) }, body: body && JSON.stringify(body) }); }
-  catch { throw new Error('AI에 연결하지 못했어요. 인터넷을 확인해 주세요.'); }
+  try { r = await fetchT(BASE + path, { method: body ? 'POST' : 'GET', headers: { 'x-goog-api-key': key, ...(body && { 'Content-Type': 'application/json' }) }, body: body && JSON.stringify(body) }, 120000); }
+  catch (e) { throw new Error('AI에 연결하지 못했어요. ' + e.message); }
   if (r.ok) return r.json();
   if (r.status === 429) throw new Error('무료 사용 한도에 걸렸어요. 잠시 뒤나 내일 다시 해 주세요.');
   if ([400, 401, 403].includes(r.status)) throw new Error('AI 요청이 거절됐어요. 설정에서 API 키를 확인해 주세요.');

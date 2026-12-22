@@ -1,13 +1,13 @@
 // 카카오 장소 검색: 가게 이름으로 실제 주소와 좌표를 찾는다. 사진은 보내지 않고 이름과 주소 글자만 보낸다.
-import { store } from './util.js';
+import { store, fetchT } from './util.js';
 const URL_ = 'https://dapi.kakao.com/v2/local/search/keyword.json';
 const KINDS = { FD6: 'food', CE7: 'cafe', AD5: 'stay' };
 export const kakaoKey = () => store.get('kakaoKey');
 
 export async function searchPlaces(query, key = kakaoKey()) {
   let r;
-  try { r = await fetch(`${URL_}?${new URLSearchParams({ query: query.slice(0, 100), size: 15 })}`, { headers: { Authorization: 'KakaoAK ' + key } }); }
-  catch { throw new Error('카카오에 연결하지 못했어요. 인터넷을 확인해 주세요.'); }
+  try { r = await fetchT(`${URL_}?${new URLSearchParams({ query: query.slice(0, 100), size: 15 })}`, { headers: { Authorization: 'KakaoAK ' + key } }, 20000); }
+  catch (e) { throw new Error('카카오에 연결하지 못했어요. ' + e.message); }
   const d = await r.json().catch(() => ({}));
   if (!r.ok) {
     if (d.code === -10 || r.status === 429) throw new Error('카카오 무료 제공량을 다 썼어요. 내일 다시 해 주세요.');

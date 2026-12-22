@@ -143,35 +143,44 @@ async function removePins(idList) {
   D.close(); sel = null; draw();
   const bad = r.find(x => x.err); toast(bad ? `${gone.size}장을 삭제했고 ${idList.length - gone.size}장은 남았어요. ${bad.err.message}` : `사진 ${gone.size}장을 삭제했어요`);
 }
+// 원본은 첫 축소 뒤 바로 놓아준다. 휴대폰에서 큰 사진 여러 장이 메모리에 쌓이면 앱이 멈춘다
 async function shrink(f) {
-  const u = URL.createObjectURL(f);
+  const u = URL.createObjectURL(f), im = new Image(); let c, t;
   try {
-    const im = new Image(); im.src = u; await im.decode();
+    await new Promise((ok, no) => { t = setTimeout(() => no(new Error('사진을 여는 데 너무 오래 걸려요.')), 30000); im.onload = ok; im.onerror = () => no(new Error('열 수 없는 사진이에요.')); im.src = u; });
+    const paint = (from, w, h) => { const x = document.createElement('canvas'); x.width = w; x.height = h; const g = x.getContext('2d'); if (!g) throw new Error('휴대폰 메모리가 부족해요.'); g.imageSmoothingQuality = 'high'; g.fillStyle = '#fff'; g.fillRect(0, 0, w, h); g.drawImage(from, 0, 0, w, h); return x; };
     const r = im.naturalHeight / im.naturalWidth; let w = Math.min(MAX_WIDTH, im.naturalWidth);
+    c = paint(im, w, Math.max(1, Math.round(w * r))); im.onload = im.onerror = null; im.removeAttribute('src');
     for (; w >= 80; w = Math.round(w * .8)) {
-      const c = document.createElement('canvas'); c.width = w; c.height = Math.max(1, Math.round(w * r));
-      const g = c.getContext('2d'); g.fillStyle = '#fff'; g.fillRect(0, 0, c.width, c.height); g.drawImage(im, 0, 0, c.width, c.height);
+      if (w < c.width) { const s = paint(c, w, Math.max(1, Math.round(w * r))); c.width = c.height = 0; c = s; }
       for (let k = .86; k > .45; k -= .1) {
-        const b = await new Promise(o => c.toBlob(o, 'image/jpeg', k));
-        if (b && b.size <= MAX_BYTES) { const o = { blob: b, w: c.width, h: c.height, name: f.name.replace(/\.[^.]*$/, '') + '.jpg' }; c.width = c.height = 0; return o; }
+        const b = await new Promise(o => c.toBlob(o, 'image/jpeg', k)); if (!b) throw new Error('휴대폰 메모리가 부족해요.');
+        if (b.size <= MAX_BYTES) return { blob: b, w: c.width, h: c.height, name: (f.name || '사진').replace(/\.[^.]*$/, '') + '.jpg' };
       }
-      c.width = c.height = 0;
     }
     throw new Error('사진을 줄이지 못했어요.');
-  } finally { URL.revokeObjectURL(u); }
+  } finally { clearTimeout(t); URL.revokeObjectURL(u); if (c) c.width = c.height = 0; }
 }
 async function doUpload() {
-  const tags = parseTags($('#u-tags').value), list = files, total = list.length, at = Date.now(); let n = 0;
+  if ($('#u-tags')) files.tags = parseTags($('#u-tags').value);
+  const list = files, tags = list.tags, total = list.length, at = Date.now(); let n = 0, lock, r = [], err;
   progress('핀을 올리고 있어요', 0, total);
-  const ids = await drive.newIds(total);
-  const r = await pool(list, 3, async (f, i) => {
-    const p = { id: ids[i], name: f.name, tags: [...tags], memo: '', at: new Date(at - i).toISOString(), w: f.w, h: f.h };
-    await drive.uploadImage(p, f.blob); await drive.cacheImage(p.id, f.blob); progress('', ++n, total); return p;
-  });
-  const done = r.filter(x => x.ok).map(x => x.ok);
-  if (done.length) { await drive.change(m => done.forEach(p => m.set(p.id, p))); pins = [...done, ...pins]; keep(); }
-  files = []; D.close(); view = 'home'; filter.clear(); draw(1);
-  const bad = r.find(x => x.err); toast(bad ? `${done.length}장을 올렸고 ${total - done.length}장은 실패했어요. ${bad.err.message}` : `핀 ${done.length}개를 올렸어요`);
+  try { lock = await navigator.wakeLock?.request('screen'); } catch {} // 올리는 동안 화면이 꺼지지 않게
+  try {
+    const fresh = list.filter(f => !f.id), ids = fresh.length ? await drive.newIds(fresh.length) : []; fresh.forEach((f, i) => { f.id = ids[i]; });
+    r = await pool(list, 3, async (f, i) => {
+      const p = { id: f.id, name: f.name, tags: [...tags], memo: '', at: f.at ||= new Date(at - i).toISOString(), w: f.w, h: f.h };
+      await drive.uploadImage(p, f.blob); await drive.cacheImage(p.id, f.blob); progress('', ++n, total); return p;
+    });
+    err = r.find(x => x.err)?.err; const done = r.filter(x => x.ok).map(x => x.ok);
+    if (done.length) { await drive.change(m => done.forEach(p => m.set(p.id, p))); pins = [...done, ...pins.filter(p => !done.some(d => d.id === p.id))]; keep(); }
+  } catch (e) { err = e; r = []; } finally { lock?.release().catch(() => {}); }
+  if (err) console.error(err);
+  // 실패한 사진은 버리지 않고 이유와 함께 남겨 다시 올릴 수 있게 한다(같은 id라 두 번 올라가지 않는다)
+  const left = list.filter((f, i) => !r[i]?.ok); left.tags = tags; files = left; view = 'home'; filter.clear();
+  if (!left.length) { D.close(); draw(1); return toast(`핀 ${total}개를 올렸어요`); }
+  draw(1); const relog = err instanceof drive.AuthError;
+  open(`<h2>${total}장 중 ${total - left.length}장을 올렸어요</h2><p class="warn">${left.length}장이 남았어요.<br>이유: ${esc(err?.message || '알 수 없는 오류')}</p>${relog ? '<p>다시 연결한 뒤 남은 사진을 골라 올려 주세요.</p>' : ''}${foot('<button data-a="close">닫기</button>', relog ? '<button class="red" data-a="login">구글 연결</button>' : `<button class="red" data-a="doup">남은 ${left.length}장 다시 올리기</button>`)}`);
 }
 async function refresh() {
   if (!drive.connected() || loading) return;
@@ -249,13 +258,14 @@ D.addEventListener('cancel', e => { if (busy) e.preventDefault(); });
 document.addEventListener('input', e => { if (e.target.id === 'q') { q = e.target.value; shown = PAGE; $('#res').innerHTML = boardsHtml(); after($('#res')); } });
 document.addEventListener('change', async e => {
   if (e.target.id !== 'u-file') return;
-  const l = [...e.target.files], go = $('#u-go'), th = $('#u-th'), mine = files = []; let bad = 0; go.disabled = true; th.innerHTML = '';
-  for (const f of l.slice(0, MAX_FILES)) {
-    try { const o = await shrink(f); if (files !== mine) return; mine.push(o); const i = new Image(); i.src = URL.createObjectURL(o.blob); i.onload = () => URL.revokeObjectURL(i.src); i.alt = ''; th.append(i); } catch { bad++; }
-    go.textContent = `${mine.length}장 준비 중`;
+  const l = [...e.target.files], pick = l.slice(0, MAX_FILES), go = $('#u-go'), th = $('#u-th'), mine = files = [], why = new Set(); let bad = 0; go.disabled = true; th.innerHTML = '';
+  for (const f of pick) {
+    go.textContent = `준비 중 ${mine.length + bad + 1} / ${pick.length}`;
+    try { const o = await shrink(f); if (files !== mine) return; mine.push(o); const i = new Image(); i.src = URL.createObjectURL(o.blob); i.onload = () => URL.revokeObjectURL(i.src); i.alt = ''; th.append(i); } catch (x) { console.error(x); bad++; why.add(x.message); }
+    await new Promise(r => setTimeout(r)); // 화면을 그리고 메모리를 비울 틈
   }
-  if (files !== mine) return; go.textContent = `${mine.length}장 올리기`; go.disabled = !mine.length;
-  if (l.length > MAX_FILES || bad) { const m = document.createElement('p'); m.style.gridColumn = '1/-1'; m.textContent = (l.length > MAX_FILES ? `앞의 ${MAX_FILES}장만 골랐어요. ` : '') + (bad ? `${bad}장은 읽지 못했어요.` : ''); th.append(m); }
+  if (files !== mine) return; go.textContent = mine.length ? `${mine.length}장 올리기` : '올리기'; go.disabled = !mine.length;
+  if (l.length > MAX_FILES || bad) { const m = document.createElement('p'); m.className = 'warn'; m.style.gridColumn = '1/-1'; m.textContent = (l.length > MAX_FILES ? `앞의 ${MAX_FILES}장만 골랐어요. ` : '') + (bad ? `${bad}장은 읽지 못했어요. 이유: ${[...why].join(' ')}` : ''); th.append(m); }
 });
 let lc = cols(); addEventListener('resize', () => { if (cols() !== lc) { lc = cols(); draw(); } });
 document.addEventListener('visibilitychange', () => { if (!document.hidden && !busy && !D.open && !sel && view !== 'food') draw(); });
