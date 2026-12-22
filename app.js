@@ -63,7 +63,7 @@ function home() {
   const chip = (t, l, n, on) => `<button data-a="chip" data-t="${esc(t)}" aria-pressed="${on}">${esc(l)}<small>${plural(n)}</small></button>`;
   return `${homeHead()}
   <div class="chips" id="chips">${chip('', '전체', pins.length, all)}${counts().map(([t, n]) => chip(t, '#' + t, n, filter.has(t))).join('')}${u ? chip(U, U, u, filter.has(U)) : ''}</div>
-  <div class="row sp info"><span>핀 ${plural(list.length)}개</span><button class="line" data-a="aipick" ${u ? '' : 'disabled'}>AI 태그 정리${u ? ` (${plural(u)})` : ''}</button></div>${masonry(list, '첫 핀을 올려 보세요.')}`;
+  <div class="row sp info"><span>핀 ${plural(list.length)}개</span><button class="line" data-a="aipick" ${u ? '' : 'disabled'}>선택</button></div>${masonry(list, '첫 핀을 올려 보세요.')}`;
 }
 const term = () => q.trim().replace(/^#/, '').toLowerCase();
 function boardsHtml() {
@@ -80,8 +80,8 @@ const saved = () => `${banner()}<header class="row sp"><h1>저장됨</h1></heade
 const inBoard = () => pins.filter(p => has(p, board));
 function inside() {
   const l = inBoard(), off = sel?.size ? '' : 'disabled';
-  return `${banner()}<header class="row sp"><button data-a="back">← 보드로</button><button data-a="select" class="${sel ? 'dark' : ''}">${sel ? '선택 취소' : '일괄 선택'}</button></header><h1 style="margin:18px 0 2px">${esc(board)}</h1><p class="info" style="margin:0">핀 ${plural(l.length)}개</p>${masonry(l)}
-  ${sel ? `<div style="height:90px"></div><div class="bar"><span>${plural(sel.size)}장 선택</span><button data-a="all">${sel.size === l.length ? '전체 해제' : '전체 선택'}</button><button data-a="addtag" ${off}>태그 추가</button>${board === U ? `<button data-a="aiask" ${off}>AI 태그 정리</button>` : `<button data-a="untag" ${off}>태그 삭제</button>`}<button class="red" data-a="delsel" ${off}>사진 삭제</button></div>` : ''}`;
+  return `${banner()}<header class="row sp"><button data-a="back">← 보드로</button><div class="row tools">${sel ? `<button data-a="all">${sel.size === l.length ? '전체 해제' : '전체 선택'}</button>` : ''}<button data-a="select" class="${sel ? 'dark' : ''}">${sel ? '선택 취소' : '일괄 선택'}</button></div></header><h1 style="margin:18px 0 2px">${esc(board)}</h1><p class="info" style="margin:0">핀 ${plural(l.length)}개</p>${masonry(l)}
+  ${sel ? `<div style="height:90px"></div><div class="bar"><span>${plural(sel.size)}장 선택</span><button data-a="addtag" ${off}>태그 추가</button>${board === U ? `<button data-a="aiask" ${off}>AI 태그 정리</button>` : `<button data-a="untag" ${off}>태그 삭제</button>`}<button class="red" data-a="delsel" ${off}>사진 삭제</button></div>` : ''}`;
 }
 const moreIo = new IntersectionObserver(es => { if (es.some(e => e.isIntersecting)) { shown += PAGE; draw(); } }, { rootMargin: '1200px' });
 function draw(top) {
