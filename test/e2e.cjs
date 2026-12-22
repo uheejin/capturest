@@ -2,7 +2,7 @@
 const { chromium } = require('playwright'), http = require('http'), fs = require('fs'), path = require('path'), assert = require('assert');
 const root = path.join(__dirname, '..'), OUT = process.env.SHOTS;
 const types = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.png': 'image/png', '.webmanifest': 'application/manifest+json' };
-const srv = http.createServer((q, s) => { let f = decodeURIComponent(q.url.split('?')[0]).replace('/app/', '/'); if (f === '/') f = '/index.html'; const p = path.join(root, f); if (!fs.existsSync(p)) { s.writeHead(404); return s.end(); } let b = fs.readFileSync(p); if (f === '/config.js') b = b.toString().replace("CLIENT_ID = ''", "CLIENT_ID = 'test-client'"); s.writeHead(200, { 'Content-Type': types[path.extname(p)] || 'text/plain' }); s.end(b); });
+const srv = http.createServer((q, s) => { let f = decodeURIComponent(q.url.split('?')[0]).replace('/app/', '/'); if (f === '/') f = '/index.html'; const p = path.join(root, f); if (!fs.existsSync(p)) { s.writeHead(404); return s.end(); } let b = fs.readFileSync(p); if (f === '/config.js') b = b.toString().replace(/CLIENT_ID = '[^']*'/, "CLIENT_ID = 'test-client'"); s.writeHead(200, { 'Content-Type': types[path.extname(p)] || 'text/plain' }); s.end(b); });
 (async () => {
   await new Promise(r => srv.listen(0, r)); const base = `http://localhost:${srv.address().port}/app/`;
   const files = new Map(); let n = 0, failUploads = 0, aiSent = 0, aiStatus = 200, posts = 0;
