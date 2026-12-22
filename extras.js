@@ -6,6 +6,9 @@ import * as drive from './drive.js';
 const COS = Math.cos(36 * Math.PI / 180);
 const project = (la, ln) => [(ln - 124.5) * COS * 100, (38.7 - la) * 100];
 const FULL = { 서울특별시: '서울', 부산광역시: '부산', 대구광역시: '대구', 인천광역시: '인천', 광주광역시: '광주', 대전광역시: '대전', 울산광역시: '울산', 세종특별자치시: '세종', 경기도: '경기', 강원도: '강원', 강원특별자치도: '강원', 충청북도: '충북', 충청남도: '충남', 전라북도: '전북', 전북특별자치도: '전북', 전라남도: '전남', 경상북도: '경북', 경상남도: '경남', 제주특별자치도: '제주', 제주도: '제주' };
+// 시·도만 알 때 핀을 놓을 자리(시청·도청)
+const CENTER = { 서울: [37.5665, 126.978], 부산: [35.1796, 129.0756], 대구: [35.8714, 128.6014], 인천: [37.4563, 126.7052], 광주: [35.1595, 126.8526], 대전: [36.3504, 127.3845], 울산: [35.5384, 129.3114], 세종: [36.48, 127.289], 경기: [37.2752, 127.0095], 강원: [37.8854, 127.7298], 충북: [36.6357, 127.4913], 충남: [36.6588, 126.6728], 전북: [35.8203, 127.1088], 전남: [34.8161, 126.4629], 경북: [36.576, 128.5056], 경남: [35.2383, 128.6924], 제주: [33.4889, 126.4983] };
+const spot = p => (p.la ? [p.la, p.ln] : CENTER[p.rg]);
 // 주소 → 시·도 이름. 알 수 없으면 ''
 export function regionOf(addr) {
   const w = String(addr || '').replace(/^\s*(\(?\d{5}\)?\s*)?(대한민국\s*)?/, '').split(/\s+/)[0];
@@ -54,19 +57,27 @@ export function createExtras(ctx) {
 
   /* ---- AI로 빈칸 채우기: 이미 적은 내용은 건드리지 않는다 ---- */
   const regionAt = (la, ln) => { const s = $('dialog[open] #pick svg') || $('#map svg'), pt = s.createSVGPoint(); [pt.x, pt.y] = project(la, ln); return [...s.querySelectorAll('path')].find(e => e.isPointInFill(pt))?.dataset.t || ''; };
+  // 좌표가 그 시·도에 맞는지. 해안은 단순화한 경계 밖으로 조금 나갈 수 있어 여유를 둔다
+  function fits(la, ln, name) {
+    const at = regionAt(la, ln); if (at) return at === name;
+    const b = ($('dialog[open] #pick svg') || $('#map svg')).querySelector(`[data-t="${name}"]`).getBBox(), [x, y] = project(la, ln);
+    return x > b.x - 5 && x < b.x + b.width + 5 && y > b.y - 5 && y < b.y + b.height + 5;
+  }
   function blanks(type, item, r) {
     const o = {}, put = (k, v) => { if (!item[k] && v) o[k] = v; };
     put('name', r.name); put('memo', r.memo);
     if (type === 'wishes') { put('shop', r.shop); put('price', r.price > 0 ? Math.round(r.price) : 0); put('g', r.group); return o; }
     if (KIND[r.kind]) put('k', r.kind);
-    put('addr', r.address); put('hours', r.hours); put('rg', regionOf(item.addr || r.address));
+    put('addr', regionOf(r.address) ? r.address : ''); if (o.addr && r.guess) o.guess = true; put('hours', r.hours); put('rg', regionOf(item.addr || r.address));
     // AI가 준 좌표는 대략값이라, 주소의 시·도 안에 들어올 때만 쓴다
-    const rgn = item.rg || o.rg; if (!item.la && rgn && r.lat && r.lng && regionAt(r.lat, r.lng) === rgn) Object.assign(o, { la: +r.lat.toFixed(5), ln: +r.lng.toFixed(5), approx: true });
+    const rgn = item.rg || o.rg; if (!item.la && rgn && r.lat && r.lng && regionOf(r.address) === rgn && fits(r.lat, r.lng, rgn)) Object.assign(o, { la: +r.lat.toFixed(5), ln: +r.lng.toFixed(5), approx: true });
     return o;
   }
   const groups = () => [...new Set(data.wishes.map(w => w.g).filter(Boolean))];
   const hasKey = () => store.get('aiKey') && store.get('aiModel');
-  const todo = type => data[type].filter(x => x.photo && !x.name && !x.tried);
+  // 맛집은 이름이나 지역이 없으면 대상. seen은 지역 찾기까지 해 본 표시
+  const todo = type => data[type].filter(x => x.photo && (type === 'places' ? (!x.name || !x.rg) && x.seen !== 2 : !x.name && !x.tried));
+  const hints = (type, list) => (type === 'places' ? list.map(x => [x.name, x.addr].filter(Boolean).join(' ')) : groups());
   const aiBtn = type => { const n = todo(type).length; return `<button class="line" data-a="aifill" data-t="${type}" ${n ? '' : 'disabled'}>AI로 채우기${n ? ` (${n})` : ''}</button>`; };
   const privacy = `<p class="warn">사진이 ${ai.name}로 전송돼요. 무료 등급은 사진이 구글의 AI 개선에 쓰이거나 사람이 볼 수 있어요.</p>`;
   const formAi = () => `<button data-a="aiform" id="x-ai">AI로 빈칸 채우기</button><p style="font-size:14px;margin-top:-8px">누르면 이 사진이 ${ai.name}로 전송돼요.</p>`;
@@ -74,18 +85,18 @@ export function createExtras(ctx) {
     const type = b.dataset.t, list = todo(type).slice(0, ctx.max);
     if (!hasKey()) { ctx.settings(); return toast('먼저 Gemini API 키를 넣어 주세요.'); }
     if (!ready()) return;
-    open(`<h2>사진 ${list.length}장을 AI로 채울까요?</h2><div class="th">${list.map(x => pic(x.photo)).join('')}</div><p>이름이 없는 사진의 빈칸만 채워요. 채운 뒤에 직접 고칠 수 있어요.</p>${privacy}${foot('<button data-a="close">취소</button>', `<button class="red" data-a="aigo" data-t="${type}">보내고 채우기</button>`)}`);
+    open(`<h2>사진 ${list.length}장을 AI로 채울까요?</h2><div class="th">${list.map(x => pic(x.photo)).join('')}</div><p>${type === 'places' ? '이름이나 지역이' : '이름이'} 없는 사진의 빈칸만 채워요. 채운 뒤에 직접 고칠 수 있어요.</p>${privacy}${foot('<button data-a="close">취소</button>', `<button class="red" data-a="aigo" data-t="${type}">보내고 채우기</button>`)}`);
   }
   async function aiGo(type) {
     const list = todo(type).slice(0, ctx.max); progress('AI가 사진을 읽고 있어요', 0, list.length);
     const blobs = await pool(list, 4, x => drive.imageBlob(x.photo)), bad = blobs.find(b => b.err); if (bad) throw bad.err;
-    const r = await ai.extract(type, blobs.map(b => b.ok), groups(), n => progress('', n, list.length));
+    const r = await ai.extract(type, blobs.map(b => b.ok), hints(type, list), n => progress('', n, list.length));
     if (r.error && !r.list.length) throw r.error;
     let named = 0;
-    data = await drive.changeLists(d => { named = 0; r.list.forEach((x, i) => { const it = d[type].find(y => y.id === list[i].id); if (!it) return; Object.assign(it, blanks(type, it, x), { tried: true }); if (it.name) named++; }); });
+    data = await drive.changeLists(d => { named = 0; r.list.forEach((x, i) => { const it = d[type].find(y => y.id === list[i].id); if (!it) return; Object.assign(it, blanks(type, it, x), type === 'places' ? { seen: 2 } : { tried: true }); if (type === 'places' ? it.rg : it.name) named++; }); });
     keep(); close(); draw();
     const miss = r.list.length - named;
-    toast(r.error ? `${list.length}장 중 ${r.list.length}장만 읽었어요. ${r.error.message}` : `${named}장을 채웠어요.${miss ? ` ${miss}장은 이름을 못 찾았어요.` : ' 내용이 맞는지 확인해 주세요.'}`);
+    toast(r.error ? `${list.length}장 중 ${r.list.length}장만 읽었어요. ${r.error.message}` : `${named}장을 채웠어요.${miss ? ` ${miss}장은 ${type === 'places' ? '지역' : '이름'}을 못 찾았어요.` : ' 내용이 맞는지 확인해 주세요.'}`);
   }
   async function aiForm() {
     const type = $('#w-n') ? 'wishes' : 'places', btn = $('#x-ai');
@@ -93,12 +104,12 @@ export function createExtras(ctx) {
     if (!hasKey()) return toast('홈의 설정에서 Gemini API 키를 먼저 넣어 주세요.');
     btn.textContent = '사진을 읽고 있어요';
     try {
-      const r = await ai.extract(type, [shot ? shot.blob : await drive.imageBlob(cur.photo)], groups()); if (r.error) throw r.error;
+      const r = await ai.extract(type, [shot ? shot.blob : await drive.imageBlob(cur.photo)], hints(type, [{ name: val(type === 'places' ? 'f-n' : 'w-n'), addr: '' }])); if (r.error) throw r.error;
       if (!btn.isConnected) return;
       const F = type === 'wishes' ? { name: 'w-n', shop: 'w-s', price: 'w-p', g: 'w-g', memo: 'w-m' } : { k: 'f-k', name: 'f-n', addr: 'f-a', hours: 'f-h', memo: 'f-m' };
       const now = type === 'places' ? { rg: tmp.rg, la: tmp.la } : {}; for (const k in F) now[k] = val(F[k]);
       const o = blanks(type, now, r.list[0] || {}); for (const k in F) if (o[k]) $('#' + F[k]).value = o[k];
-      if (type === 'places') { if (o.rg) tmp.rg = o.rg; if (o.la) Object.assign(tmp, { la: o.la, ln: o.ln, approx: true }); pick(); }
+      if (type === 'places') { if (o.rg) tmp.rg = o.rg; if (o.guess) tmp.guess = o.addr; if (o.la) Object.assign(tmp, { la: o.la, ln: o.ln, approx: true }); pick(); }
       toast(Object.keys(o).length ? '빈칸을 채웠어요. 확인하고 저장해 주세요.' : '사진에서 채울 내용을 찾지 못했어요.');
     } catch (e) { console.error(e); toast(e.message || '문제가 생겼어요.'); } finally { btn.textContent = 'AI로 빈칸 채우기'; }
   }
@@ -109,7 +120,7 @@ export function createExtras(ctx) {
   const query = p => encodeURIComponent(p.addr || !p.la ? `${p.name || ''} ${p.addr || ''}`.trim() : `${p.la},${p.ln}`);
   function row(p) {
     const o = openId === p.id, K = KIND[p.k] || NONE, q = query(p), go = link(p.map) || (q && 'https://www.google.com/maps/search/?api=1&query=' + q);
-    return `<div class="pl" id="pl-${esc(p.id)}"><button data-a="place" data-id="${esc(p.id)}" aria-expanded="${o}">${photoBox(p)}<span><b>${esc(p.name || '이름 없음')}</b><small>${K.join(' ')} · ${esc(p.addr || area(p))}</small></span>${chev}</button>${o ? `<div class="more">${q ? `<div class="gm"><iframe title="${esc(p.name)} 구글 지도" loading="lazy" referrerpolicy="no-referrer-when-downgrade" src="https://maps.google.com/maps?q=${q}&z=16&hl=ko&output=embed"></iframe></div>` : `<p style="margin:0;color:var(--sub)">이름이나 주소를 채우면 지도가 나와요.</p>`}<dl><dt>영업시간</dt><dd>${esc(p.hours || '미입력')}</dd><dt>메모</dt><dd>${esc(p.memo || '없음')}</dd>${p.approx ? '<dt>핀 위치</dt><dd>AI가 짐작한 대략 위치예요. 수정에서 옮길 수 있어요.</dd>' : ''}</dl><div class="row wrap">${go ? `<a class="btn red" href="${esc(go)}" target="_blank" rel="noopener">지도 열기</a>` : ''}${link(p.insta) ? `<a class="btn" href="${esc(link(p.insta))}" target="_blank" rel="noopener">인스타</a>` : ''}<button data-a="pedit" data-id="${esc(p.id)}">수정</button><button class="line" data-a="pdel" data-id="${esc(p.id)}">삭제</button></div></div>` : ''}</div>`;
+    return `<div class="pl" id="pl-${esc(p.id)}"><button data-a="place" data-id="${esc(p.id)}" aria-expanded="${o}">${photoBox(p)}<span><b>${esc(p.name || '이름 없음')}</b><small>${K.join(' ')} · ${esc(p.addr || area(p))}</small></span>${chev}</button>${o ? `<div class="more">${q ? `<div class="gm"><iframe title="${esc(p.name)} 구글 지도" loading="lazy" referrerpolicy="no-referrer-when-downgrade" src="https://maps.google.com/maps?q=${q}&z=16&hl=ko&output=embed"></iframe></div>` : `<p style="margin:0;color:var(--sub)">이름이나 주소를 채우면 지도가 나와요.</p>`}<dl><dt>영업시간</dt><dd>${esc(p.hours || '미입력')}</dd>${p.guess ? '<dt>주소</dt><dd>AI가 짐작한 주소예요. 위 지도에서 맞는지 확인해 주세요.</dd>' : ''}<dt>메모</dt><dd>${esc(p.memo || '없음')}</dd>${p.rg && (p.approx || !p.la) ? '<dt>핀 위치</dt><dd>대략 위치예요. 수정에서 옮길 수 있어요.</dd>' : ''}</dl><div class="row wrap">${go ? `<a class="btn red" href="${esc(go)}" target="_blank" rel="noopener">지도 열기</a>` : ''}${link(p.insta) ? `<a class="btn" href="${esc(link(p.insta))}" target="_blank" rel="noopener">인스타</a>` : ''}<button data-a="pedit" data-id="${esc(p.id)}">수정</button><button class="line" data-a="pdel" data-id="${esc(p.id)}">삭제</button></div></div>` : ''}</div>`;
   }
   function food() {
     const c = new Map(); byKind().forEach(p => c.set(area(p), (c.get(area(p)) || 0) + 1)); if (rg && !c.has(rg)) c.set(rg, 0);
@@ -131,7 +142,7 @@ export function createExtras(ctx) {
   // 핀을 그린다. 겹치는 핀은 살짝 벌린다
   function pins() {
     const m = $('#map'); if (!m) return; const svg = m.querySelector('svg'); fit(svg, rg);
-    const W = m.clientWidth, H = m.clientHeight, q = visible().filter(p => p.la).map(p => { const [x, y] = toScreen(svg, m, p.la, p.ln); return { p, x, y }; });
+    const W = m.clientWidth, H = m.clientHeight, q = visible().filter(spot).map(p => { const [x, y] = toScreen(svg, m, ...spot(p)); return { p, x, y }; });
     const rounds = q.length > 150 ? 8 : 60;
     for (let k = 0; k < rounds; k++) for (let i = 0; i < q.length; i++) for (let j = 0; j < i; j++) {
       const a = q[i], b = q[j]; let dx = a.x - b.x, dy = a.y - b.y; if (!dx && !dy) { dx = Math.cos(i); dy = Math.sin(i); }
@@ -140,7 +151,7 @@ export function createExtras(ctx) {
     $('#mks').innerHTML = q.map(({ p, x, y }) => `<button class="mk" data-a="mk" data-id="${esc(p.id)}" aria-pressed="${openId === p.id}" aria-label="${esc(p.name || '이름 없음')}" style="left:${Math.max(18, Math.min(W - 18, x))}px;top:${Math.max(42, Math.min(H - 2, y))}px"><span>${(KIND[p.k] || NONE)[0]}</span></button>`).join('');
   }
   function placeForm(p) {
-    if (!ready()) return; cur = p || null; shot = null; tmp = p ? { rg: p.rg, la: p.la, ln: p.ln, approx: p.approx } : { rg: KR[rg] ? rg : '', la: 0, ln: 0 }; const v = p || { k: kind };
+    if (!ready()) return; cur = p || null; shot = null; tmp = p ? { rg: p.rg, la: p.la, ln: p.ln, approx: p.approx, guess: p.guess ? p.addr : '' } : { rg: KR[rg] ? rg : '', la: 0, ln: 0 }; const v = p || { k: kind };
     open(`<h2>${p ? '장소 수정' : '장소 추가'}</h2>${photoPick(v)}${formAi()}<label>구분<select id="f-k"><option value="">${NONE.join(' ')}</option>${Object.entries(KIND).map(([k, t]) => `<option value="${k}" ${v.k === k ? 'selected' : ''}>${t.join(' ')}</option>`).join('')}</select></label><label>이름<input id="f-n" value="${esc(v.name)}" placeholder="가게나 숙소 이름"></label><label>주소<input id="f-a" value="${esc(v.addr)}" placeholder="예: 강원 강릉시 사천면"></label>
     <label>지도 링크<input id="f-u" type="url" value="${esc(v.map)}" placeholder="구글·네이버 지도 링크 (선택)"></label><div><b>위치</b><p style="font-size:15px;margin:2px 0 8px" id="f-r"></p><div class="map pick" id="pick"><svg class="kr">${paths('')}</svg><span id="pp"></span></div>${''}<button data-a="pall" style="margin-top:8px">시·도 다시 고르기</button></div>
     <label>영업시간<input id="f-h" value="${esc(v.hours)}" placeholder="예: 매일 10:00~21:00"></label><label>인스타 링크<input id="f-i" type="url" value="${esc(v.insta)}" placeholder="https://www.instagram.com/..."></label><label>메모<textarea id="f-m" rows="2">${esc(v.memo)}</textarea></label>${foot('<button data-a="close">취소</button>', '<button class="red" data-a="psave">저장</button>')}`);
@@ -149,7 +160,7 @@ export function createExtras(ctx) {
   function pick() {
     const s = $('#pick svg'); fit(s, tmp.rg);
     s.querySelectorAll('path').forEach(e => { e.classList.toggle('on', e.dataset.t === tmp.rg); e.classList.toggle('off', !!tmp.rg && e.dataset.t !== tmp.rg); });
-    $('#f-r').textContent = !tmp.rg ? '비워 둬도 돼요. 넣으려면 시·도를 눌러 주세요.' : tmp.la ? `지역: ${tmp.rg} · ${tmp.approx ? 'AI가 짐작한 위치예요. ' : ''}다시 누르면 핀이 옮겨져요.` : `지역: ${tmp.rg} · 위치를 누르면 핀이 놓여요.`;
+    $('#f-r').textContent = !tmp.rg ? '비워 둬도 돼요. 넣으려면 시·도를 눌러 주세요.' : tmp.la ? `지역: ${tmp.rg} · ${tmp.approx ? 'AI가 짐작한 위치예요. ' : ''}다시 누르면 핀이 옮겨져요.` : `지역: ${tmp.rg} · 위치를 누르면 핀이 놓여요. 비워 두면 대략 위치에 표시돼요.`;
     if (tmp.la) { const [x, y] = toScreen(s, $('#pick'), tmp.la, tmp.ln); $('#pp').innerHTML = `<span class="mk" style="left:${x}px;top:${y}px"><span>${(KIND[val('f-k')] || NONE)[0]}</span></span>`; } else $('#pp').innerHTML = '';
   }
 
@@ -180,7 +191,7 @@ export function createExtras(ctx) {
       if (noPhoto()) return;
       if (badLink('f-u', 'f-i')) return;
       if (!online()) return;
-      const item = { ...(cur || { id: crypto.randomUUID(), at: new Date().toISOString() }), k: val('f-k'), name: val('f-n'), addr: val('f-a'), rg: tmp.rg || regionOf(val('f-a')), la: +(tmp.la || 0).toFixed(5), ln: +(tmp.ln || 0).toFixed(5), approx: !!tmp.approx, map: link(val('f-u')), insta: link(val('f-i')), hours: val('f-h'), memo: val('f-m') };
+      const item = { ...(cur || { id: crypto.randomUUID(), at: new Date().toISOString() }), k: val('f-k'), name: val('f-n'), addr: val('f-a'), rg: tmp.rg || regionOf(val('f-a')), la: +(tmp.la || 0).toFixed(5), ln: +(tmp.ln || 0).toFixed(5), approx: !!tmp.approx, guess: !!tmp.guess && tmp.guess === val('f-a'), map: link(val('f-u')), insta: link(val('f-i')), hours: val('f-h'), memo: val('f-m') };
       const isNew = !cur; work(async () => { const ok = await save('places', item, isNew); if (ok) { openId = item.id; if (kind && kind !== item.k) kind = ''; if (rg) rg = area(item); } draw(); toast(ok ? '저장했어요' : '이미 삭제된 장소예요'); });
     },
     wg(b) { wg = b.dataset.t; draw(); }, wopen(b) { wishForm(data.wishes.find(w => w.id === b.dataset.id)); }, wadd() { if (ready()) wishForm(); }, wdel() { remove('wishes', cur); },
@@ -200,7 +211,7 @@ export function createExtras(ctx) {
   document.addEventListener('keydown', e => { if ((e.key === 'Enter' || e.key === ' ') && e.target.matches?.('#map path')) { e.preventDefault(); actions.prov(e.target); } });
   document.addEventListener('click', e => {
     const box = e.target.closest('#pick'), t = e.target.closest('path')?.dataset.t; if (!box || !t) return;
-    if (tmp.rg !== t) tmp = { rg: t, la: 0, ln: 0 };
+    if (tmp.rg !== t) tmp = { rg: t, la: 0, ln: 0, guess: tmp.guess };
     else { const M = box.querySelector('svg').getScreenCTM(); tmp.ln = (e.clientX - M.e) / M.a / 100 / COS + 124.5; tmp.la = 38.7 - (e.clientY - M.f) / M.d / 100; tmp.approx = false; }
     pick();
   });
@@ -208,7 +219,7 @@ export function createExtras(ctx) {
   document.addEventListener('change', async e => {
     const id = e.target.id;
     if (id === 'f-k') pick();
-    if (id === 'f-a') { const r = regionOf(e.target.value); if (r && r !== tmp.rg) { tmp = { rg: r, la: 0, ln: 0 }; pick(); } }
+    if (id === 'f-a') { const r = regionOf(e.target.value); if (r && r !== tmp.rg) { tmp = { rg: r, la: 0, ln: 0, guess: tmp.guess }; pick(); } }
     if (id === 'f-u') { const c = coordsOf(e.target.value), r = c && regionAt(...c); if (r) { tmp = { rg: r, la: c[0], ln: c[1] }; pick(); toast('링크에서 위치를 찾았어요'); } }
     if (id === 'x-photo' && e.target.files[0]) {
       const box = $('#x-prev');

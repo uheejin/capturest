@@ -29,15 +29,15 @@ const gemini = {
     return { tags: r.list.map(x => (Array.isArray(x?.tags) ? parseTags(x.tags.join(',')).map(t => t.slice(0, 20)).slice(0, 5) : [])), error: r.error };
   },
   // 캡처에서 장소(places)나 상품(wishes) 정보를 읽는다. 못 읽은 사진은 빈 객체
-  async extract(type, blobs, groups, onProgress) {
+  async extract(type, blobs, hints, onProgress) {
     const T = { type: 'STRING' }, N = { type: 'NUMBER' }, common = '사진에 보이는 글자와 내용만 근거로 삼고, 보이지 않는 정보는 지어내지 말고 빈 문자열이나 0으로 둬.';
     const r = type === 'places'
-      ? await ask(blobs, n => `사진 ${n}장은 가 보고 싶은 식당, 카페, 숙소를 캡처한 거야. ${common}\nkind: 식당이면 food, 카페나 디저트면 cafe, 숙소면 stay, 모르면 빈 문자열\nname: 장소 이름\naddress: 사진에 적힌 주소나 지역. 시·도를 알 수 있으면 맨 앞에 써 (예: 강원 강릉시 사천면)\nhours: 영업시간\nmemo: 메뉴나 특징을 한국어 한 줄로\nlat, lng: address가 있을 때만 그 시·군·구나 동의 대략적인 위도와 경도`,
-        { kind: T, name: T, address: T, hours: T, memo: T, lat: N, lng: N }, onProgress)
-      : await ask(blobs, n => `사진 ${n}장은 사고 싶은 상품을 캡처한 거야. ${common}\nname: 상품명 (글자가 없으면 보이는 물건을 짧게)\nshop: 판매처나 브랜드\nprice: 원화 판매가 숫자. 할인가가 있으면 할인가\ngroup: 상품 종류를 짧은 한국어로. 맞는 게 있으면 기존 그룹을 써: ${JSON.stringify(groups)}\nmemo: 색상, 옵션 같은 특징을 한국어 한 줄로`,
+      ? await ask(blobs, (n, at) => `사진 ${n}장은 가 보고 싶은 식당, 카페, 숙소를 캡처한 거야. address, guess, lat, lng를 빼고는 ${common}\n이미 아는 이름(사진 순서대로, 없으면 빈칸): ${JSON.stringify(hints.slice(at, at + n))}\nkind: 식당이면 food, 카페나 디저트면 cafe, 숙소면 stay, 모르면 빈 문자열\nname: 장소 이름\naddress: 대한민국 주소. 반드시 시·도부터 써 (예: 강원 강릉시 사천면). 다음 순서로 찾아. 1) 사진에 적힌 주소 2) 사진 속 단서: 동네나 역 이름, 지점명(예: 강릉점), 해시태그, 위치 태그, 전화 지역번호. 성수동이면 서울 성동구 성수동처럼 시·도를 채워 3) 이름을 보고 확실히 아는 곳이면 그 지역. 2)와 3)은 시·군·구나 동까지만 쓰고 도로명이나 번지는 지어내지 마. 같은 이름이 여러 곳이거나 모르면 빈 문자열\nguess: 1)이면 false, 2)나 3)이면 true\nhours: 영업시간\nmemo: 메뉴나 특징을 한국어 한 줄로\nlat, lng: address가 있을 때만 그곳 시·군·구나 동의 대략적인 위도와 경도`,
+        { kind: T, name: T, address: T, guess: { type: 'BOOLEAN' }, hours: T, memo: T, lat: N, lng: N }, onProgress)
+      : await ask(blobs, n => `사진 ${n}장은 사고 싶은 상품을 캡처한 거야. ${common}\nname: 상품명 (글자가 없으면 보이는 물건을 짧게)\nshop: 판매처나 브랜드\nprice: 원화 판매가 숫자. 할인가가 있으면 할인가\ngroup: 상품 종류를 짧은 한국어로. 맞는 게 있으면 기존 그룹을 써: ${JSON.stringify(hints)}\nmemo: 색상, 옵션 같은 특징을 한국어 한 줄로`,
         { name: T, shop: T, price: N, group: T, memo: T }, onProgress);
     const text = (v, n) => (typeof v === 'string' ? v.trim().slice(0, n) : '');
-    return { list: r.list.map(x => { const o = {}; for (const [k, v] of Object.entries(x || {})) o[k] = typeof v === 'number' ? v : text(v, k === 'memo' ? 200 : 80); return o; }), error: r.error };
+    return { list: r.list.map(x => { const o = {}; for (const [k, v] of Object.entries(x || {})) o[k] = typeof v === 'number' || typeof v === 'boolean' ? v : text(v, k === 'memo' ? 200 : 80); return o; }), error: r.error };
   },
 };
 // 사진을 10장씩 보내고 사진 순서대로 답을 모은다
@@ -46,7 +46,7 @@ async function ask(blobs, prompt, properties, onProgress) {
   for (let i = 0; i < blobs.length; i += BATCH) {
     const part = blobs.slice(i, i + BATCH);
     try {
-      const parts = [{ text: prompt(part.length) + '\nindex는 0부터 사진 순서야.' }];
+      const parts = [{ text: prompt(part.length, i) + '\nindex는 0부터 사진 순서야.' }];
       for (const [k, b] of part.entries()) parts.push({ text: `사진 ${k}` }, { inlineData: { mimeType: 'image/jpeg', data: await b64(b) } });
       const d = await call(`models/${encodeURIComponent(store.get('aiModel'))}:generateContent`, { contents: [{ role: 'user', parts }], generationConfig: { responseMimeType: 'application/json',
         responseSchema: { type: 'ARRAY', items: { type: 'OBJECT', properties: { index: { type: 'INTEGER' }, ...properties }, required: ['index', ...Object.keys(properties)] } } } });
