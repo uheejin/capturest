@@ -1,4 +1,4 @@
-import { CLIENT_ID, MAX_WIDTH, MAX_BYTES, MAX_FILES } from './config.js';
+import { VERSION, CLIENT_ID, MAX_WIDTH, MAX_BYTES, MAX_FILES } from './config.js';
 import { UNSORTED as U, esc, parseTags, store, pool } from './util.js';
 import * as drive from './drive.js';
 import { ai } from './ai.js';
@@ -178,7 +178,7 @@ const upload = () => { if (!ready()) return; files = []; open(`<h2>핀 올리기
 const settings = () => open(`<h2>설정</h2><p>구글드라이브 ${drive.connected() ? '연결됨' : '연결 끊김'}${store.get('email') ? ' · ' + esc(store.get('email')) : ''}</p><div class="row">${drive.connected() ? '<button data-a="logout">이 기기에서 연결 해제</button>' : '<button class="dark" data-a="login">다시 연결</button>'}</div>
   <label>Gemini API 키<input id="s-key" type="password" autocomplete="off" value="${esc(store.get('aiKey') || '')}" placeholder="AI 태그 정리를 쓸 때만 필요해요"></label><button data-a="models">모델 불러오기</button>
   <label id="s-ml" ${store.get('aiModel') ? '' : 'hidden'}>AI 모델<select id="s-model">${store.get('aiModel') ? `<option>${esc(store.get('aiModel'))}</option>` : ''}</select></label>
-  <p style="font-size:15px">키는 이 기기에만 저장돼요. 결제를 연결하지 않은 프로젝트의 키를 쓰면 요금이 나오지 않아요.</p>${foot('<button data-a="close">닫기</button>', '<button class="red" data-a="savekey">저장</button>')}`);
+  <p style="font-size:15px">키는 이 기기에만 저장돼요. 결제를 연결하지 않은 프로젝트의 키를 쓰면 요금이 나오지 않아요.<br>앱 버전 ${esc(VERSION)}</p>${foot('<button data-a="close">닫기</button>', '<button class="red" data-a="savekey">저장</button>')}`);
 function aiAsk() {
   if (sel.size > MAX_FILES) return toast(`AI에는 한 번에 ${MAX_FILES}장까지 보낼 수 있어요.`);
   if (!store.get('aiKey') || !store.get('aiModel')) { settings(); return toast('먼저 Gemini API 키를 넣어 주세요.'); }

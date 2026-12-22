@@ -2,7 +2,8 @@
 const { chromium } = require('playwright'), http = require('http'), fs = require('fs'), path = require('path'), assert = require('assert');
 const root = path.join(__dirname, '..'), OUT = process.env.SHOTS;
 const types = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.png': 'image/png', '.webmanifest': 'application/manifest+json' };
-const srv = http.createServer((q, s) => { let f = decodeURIComponent(q.url.split('?')[0]).replace('/app/', '/'); if (f === '/') f = '/index.html'; const p = path.join(root, f); if (!fs.existsSync(p)) { s.writeHead(404); return s.end(); } let b = fs.readFileSync(p); if (f === '/config.js') b = b.toString().replace(/CLIENT_ID = '[^']*'/, "CLIENT_ID = 'test-client'"); s.writeHead(200, { 'Content-Type': types[path.extname(p)] || 'text/plain' }); s.end(b); });
+let ver = '';
+const srv = http.createServer((q, s) => { let f = decodeURIComponent(q.url.split('?')[0]).replace('/app/', '/'); if (f === '/') f = '/index.html'; const p = path.join(root, f); if (!fs.existsSync(p)) { s.writeHead(404); return s.end(); } let b = fs.readFileSync(p); if (f === '/config.js') b = b.toString().replace(/VERSION = '[^']*'/, m => (ver ? `VERSION = '${ver}'` : m)).replace(/CLIENT_ID = '[^']*'/, "CLIENT_ID = 'test-client'"); s.writeHead(200, { 'Content-Type': types[path.extname(p)] || 'text/plain', 'Cache-Control': 'max-age=600' }); s.end(b); });
 (async () => {
   await new Promise(r => srv.listen(0, r)); const base = `http://localhost:${srv.address().port}/app/`;
   const files = new Map(); let n = 0, failUploads = 0, aiSent = 0, aiStatus = 200, posts = 0;
@@ -87,6 +88,6 @@ const srv = http.createServer((q, s) => { let f = decodeURIComponent(q.url.split
   await p.reload(); await p.waitForFunction(() => /핀 2,0\d\d개/.test(document.body.innerText)); const c0 = await p.locator('.pin').count(); await p.evaluate(() => scrollTo(0, document.body.scrollHeight)); await p.waitForFunction(c => document.querySelectorAll('.pin').length > c, c0); ok(`2,000장: 처음 ${c0}장만 그리고 스크롤하면 이어서 표시`);
   await p.evaluate(() => scrollTo(0, 0)); await click('settings'); await shot(); const kept = files.size; await click('logout'); await p.waitForSelector('.start'); assert.equal(await p.evaluate(() => localStorage['cr.token'] || localStorage['cr.pins'] || localStorage['cr.lists'] || ''), ''); assert.equal(files.size, kept); await click('login'); await p.waitForSelector('.pin'); ok('연결 해제하면 첫 화면으로, 드라이브 파일은 유지, 다시 로그인');
   // 오프라인 실행(서비스워커)
-  const c2 = await b.newContext(), s = await c2.newPage(); await s.goto(base); await s.evaluate(() => navigator.serviceWorker.ready); await s.waitForTimeout(500); await c2.setOffline(true); await s.reload(); await s.waitForSelector('.start h1'); ok('인터넷이 없어도 앱 화면 실행');
+  const c2 = await b.newContext(), s = await c2.newPage(); await s.goto(base); await s.evaluate(() => navigator.serviceWorker.ready); await s.waitForTimeout(300); await s.reload(); await s.waitForSelector('.start h1'); ver = '새버전'; await s.reload(); await s.locator('[data-a=settings]').click(); assert.match(await s.innerText('dialog'), /새버전/); ok('새 버전을 올리면 다시 열 때 바로 적용'); await s.waitForTimeout(300); await c2.setOffline(true); await s.reload(); await s.waitForSelector('.start h1'); ok('인터넷이 없어도 앱 화면 실행');
   await b.close(); srv.close();
 })().catch(e => { console.error('✗', e); process.exit(1); });
