@@ -180,7 +180,7 @@ export function createExtras(ctx) {
   const query = p => encodeURIComponent(p.addr || !p.la ? `${p.name || ''} ${p.addr || ''}`.trim() : `${p.la},${p.ln}`);
   function row(p) {
     const o = openId === p.id, K = KIND[p.k] || NONE, q = query(p), go = link(p.map) || link(p.kurl) || (q && 'https://www.google.com/maps/search/?api=1&query=' + q);
-    return `<div class="pl" id="pl-${esc(p.id)}"><button data-a="place" data-id="${esc(p.id)}" aria-expanded="${o}">${photoBox(p)}<span><b>${esc(p.name || '이름 없음')}</b><small>${K.join(' ')} · ${esc(p.addr || area(p))}</small></span>${chev}</button>${o ? `<div class="more">${p.photo ? pic(p.photo, `${p.name || '장소'} 사진`, 'big') : ''}<dl><dt>영업시간</dt><dd>${esc(p.hours || '미입력')}</dd><dt>메모</dt><dd>${esc(p.memo || '없음')}</dd></dl><div class="row wrap">${go ? `<a class="btn red" href="${esc(go)}" target="_blank" rel="noopener">지도 열기</a>` : ''}${link(p.insta) ? `<a class="btn" href="${esc(link(p.insta))}" target="_blank" rel="noopener">인스타</a>` : ''}<button data-a="pedit" data-id="${esc(p.id)}">수정</button><button class="line" data-a="pdel" data-id="${esc(p.id)}">삭제</button></div>${q ? `<div class="gm"><iframe title="${esc(p.name)} 구글 지도" loading="lazy" referrerpolicy="no-referrer-when-downgrade" src="https://maps.google.com/maps?q=${q}&z=16&hl=ko&output=embed"></iframe></div>` : `<p style="margin:0;color:var(--sub)">이름이나 주소를 채우면 지도가 나와요.</p>`}</div>` : ''}</div>`;
+    return `<div class="pl" id="pl-${esc(p.id)}"><button data-a="place" data-id="${esc(p.id)}" aria-expanded="${o}">${photoBox(p)}<span><b>${esc(p.name || '이름 없음')}</b><small>${K.join(' ')} · ${esc(p.addr || area(p))}</small></span>${chev}</button>${o ? `<div class="more">${q ? `<div class="gm"><iframe title="${esc(p.name)} 구글 지도" loading="lazy" referrerpolicy="no-referrer-when-downgrade" src="https://maps.google.com/maps?q=${q}&z=16&hl=ko&output=embed"></iframe></div>` : `<p style="margin:0;color:var(--sub)">이름이나 주소를 채우면 지도가 나와요.</p>`}<dl><dt>영업시간</dt><dd>${esc(p.hours || '미입력')}</dd><dt>메모</dt><dd>${esc(p.memo || '없음')}</dd></dl><div class="row wrap">${go ? `<a class="btn red" href="${esc(go)}" target="_blank" rel="noopener">지도 열기</a>` : ''}${link(p.insta) ? `<a class="btn" href="${esc(link(p.insta))}" target="_blank" rel="noopener">인스타</a>` : ''}<button data-a="pedit" data-id="${esc(p.id)}">수정</button><button class="line" data-a="pdel" data-id="${esc(p.id)}">삭제</button></div></div>` : ''}</div>`;
   }
   function food() {
     const c = new Map(); byKind().forEach(p => c.set(area(p), (c.get(area(p)) || 0) + 1)); if (rg && !c.has(rg)) c.set(rg, 0);
@@ -256,7 +256,12 @@ export function createExtras(ctx) {
     ugroup(b) { $('#u-g').value = b.dataset.t; },
     aifill: aiFill, aigo(b) { const t = b.dataset.t; work(() => aiGo(t)); },
     kind(b) { kind = b.dataset.t; draw(); }, rg(b) { rg = b.dataset.t; draw(); }, prov(b) { rg = rg === b.dataset.t ? '' : b.dataset.t; draw(); },
-    place(b) { toggle(openId === b.dataset.id ? '' : b.dataset.id); },
+    // 펼친 상태에서 사진을 누르면 크게 보여준다
+    place(b, e) {
+      const p = place(b.dataset.id);
+      if (openId === p.id && p.photo && e.target.closest('img')) return open(`<button class="zoom" data-a="close" aria-label="닫기">${pic(p.photo, `${p.name || '장소'} 사진`, 'big')}</button>${foot('<button data-a="close">닫기</button>')}`);
+      toggle(openId === b.dataset.id ? '' : b.dataset.id);
+    },
     mk(b) { toggle(b.dataset.id); document.getElementById('pl-' + openId).scrollIntoView({ behavior: matchMedia('(prefers-reduced-motion:reduce)').matches ? 'auto' : 'smooth', block: 'start' }); },
     padd() { ctx.openUpload(placeJob); }, pedit(b) { placeForm(place(b.dataset.id)); }, pdel(b) { remove('places', place(b.dataset.id)); },
     pall() { tmp = { rg: '', la: 0, ln: 0 }; pick(); },

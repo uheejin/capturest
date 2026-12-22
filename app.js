@@ -262,7 +262,7 @@ const A = {
   savekey() { const k = $('#s-key').value.trim(), m = $('#s-model').value; if (k && !m) return toast('모델 불러오기를 눌러 주세요.'); store.set('aiKey', k || null); store.set('aiModel', k ? m : null); store.set('kakaoKey', $('#s-kakao').value.trim() || null); D.close(); draw(); toast('저장했어요'); },
   logout() { drive.forget(); drive.clearCache(); location.replace(drive.homeUrl()); },
 };
-document.addEventListener('click', e => { if (busy) { if (e.target.closest('[data-a]')) toast('앞의 작업을 마무리하고 있어요. 잠시만 기다려 주세요.'); return; } if (e.target === D) return D.close(); const b = e.target.closest('[data-a]'); if (b) A[b.dataset.a](b); });
+document.addEventListener('click', e => { if (busy) { if (e.target.closest('[data-a]')) toast('앞의 작업을 마무리하고 있어요. 잠시만 기다려 주세요.'); return; } if (e.target === D) return D.close(); const b = e.target.closest('[data-a]'); if (b) A[b.dataset.a](b, e); });
 D.addEventListener('cancel', e => { if (busy) e.preventDefault(); });
 document.addEventListener('input', e => { if (e.target.id === 'q') { q = e.target.value; shown = PAGE; $('#res').innerHTML = boardsHtml(); after($('#res')); } });
 document.addEventListener('change', async e => {
