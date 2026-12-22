@@ -20,10 +20,11 @@ export async function searchPlaces(query, key = kakaoKey()) {
 }
 const flat = s => String(s || '').toLowerCase().replace(/[^\p{L}\p{N}]/gu, '');
 export const sameName = (a, b) => { a = flat(a); b = flat(b); return !!a && !!b && (a === b || (Math.min(a.length, b.length) >= 3 && (a.includes(b) || b.includes(a)))); };
-// 자동으로 넣어도 될 만큼 확실한 한 곳. 애매하면 null
-export function pickSure(list, place, regionOf) {
+// 이름이 맞는 곳 중 가장 나은 하나: 같은 이름 → 같은 시·도 → 카카오 정확도 순. 이름이 맞는 곳이 없으면 null
+export function pickBest(list, place, regionOf) {
   let c = list.filter(x => x.k && sameName(x.name, place.name));
   const exact = c.filter(x => flat(x.name) === flat(place.name)); if (exact.length) c = exact;
-  if (place.rg) { const near = c.filter(x => regionOf(x.addr) === place.rg); if (near.length === 1) return near[0]; if (near.length || !place.guess) return null; }
-  return c.length === 1 ? c[0] : null;
+  const near = place.rg ? c.filter(x => regionOf(x.addr) === place.rg) : [];
+  if (near.length) return near[0];
+  return place.rg && !place.guess ? null : c[0] || null; // 사진에 적힌 시·도와 다른 곳은 넣지 않는다
 }

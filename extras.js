@@ -2,7 +2,7 @@
 import { KR } from './kr.js';
 import { esc, store } from './util.js';
 import * as drive from './drive.js';
-import { kakaoKey, searchPlaces, pickSure } from './kakao.js';
+import { kakaoKey, searchPlaces, pickBest } from './kakao.js';
 
 const COS = Math.cos(36 * Math.PI / 180);
 const project = (la, ln) => [(ln - 124.5) * COS * 100, (38.7 - la) * 100];
@@ -119,7 +119,7 @@ export function createExtras(ctx) {
 
   /* ---- 카카오로 실제 위치 찾기 ---- */
   const unsure = p => !p.la || p.approx || p.guess;
-  const lost = () => data.places.filter(p => p.name && unsure(p) && !p.kx);
+  const lost = () => data.places.filter(p => p.name && unsure(p) && p.kx !== 2);
   // 직접 적은 주소와 직접 놓은 핀은 바꾸지 않는다
   function fromKakao(p, x) {
     const o = { kurl: x.url }; if (!p.k && x.k) o.k = x.k;
@@ -127,21 +127,21 @@ export function createExtras(ctx) {
     if (!p.la || p.approx || o.addr) Object.assign(o, { rg: regionOf(x.addr), la: +x.la.toFixed(5), ln: +x.ln.toFixed(5), approx: false });
     return o;
   }
-  async function findSure(p) {
+  async function find(p) {
     const area = p.addr ? p.addr.split(/\s+/).slice(0, 2).join(' ') : p.rg || '';
-    if (area) { const hit = pickSure(await searchPlaces(`${area} ${p.name}`), p, regionOf); if (hit) return hit; }
-    return pickSure(await searchPlaces(p.name), p, regionOf);
+    if (area) { const hit = pickBest(await searchPlaces(`${area} ${p.name}`), p, regionOf); if (hit) return hit; }
+    return pickBest(await searchPlaces(p.name), p, regionOf);
   }
-  // 찾은 곳은 채우고, 애매한 곳은 kx로 표시만 한다. 찾은 수를 돌려준다
+  // 찾은 곳은 채우고, 못 찾은 곳도 kx로 표시해 되풀이해 찾지 않는다. 찾은 수를 돌려준다
   async function locate(list) {
     progress('카카오에서 위치를 찾고 있어요', 0, list.length); let n = 0;
-    const r = await pool(list, 3, async p => { const x = await findSure(p); progress('', ++n, list.length); return x; });
+    const r = await pool(list, 3, async p => { const x = await find(p); progress('', ++n, list.length); return x; });
     const err = r.find(x => x.err)?.err; if (err && r.every(x => x.err)) throw err;
     let hit = 0;
-    data = await drive.changeLists(d => { hit = 0; r.forEach((x, i) => { const p = d.places.find(y => y.id === list[i].id); if (!p || x.err) return; if (x.ok) { Object.assign(p, fromKakao(p, x.ok)); hit++; } p.kx = 1; }); });
+    data = await drive.changeLists(d => { hit = 0; r.forEach((x, i) => { const p = d.places.find(y => y.id === list[i].id); if (!p || x.err) return; if (x.ok) { Object.assign(p, fromKakao(p, x.ok)); hit++; } p.kx = 2; }); });
     keep(); return { hit, err };
   }
-  const locMsg = (n, r) => `${n}곳 중 ${r.hit}곳의 위치를 찾았어요.${r.err ? ' ' + r.err.message : r.hit < n ? ' 나머지는 수정에서 골라 주세요.' : ''}`;
+  const locMsg = (n, r) => `${n}곳 중 ${r.hit}곳의 위치를 찾았어요.${r.err ? ' ' + r.err.message : r.hit < n ? ' 나머지는 같은 이름이 없었어요.' : ''}`;
   const kakaoBtn = () => { const n = lost().length; return kakaoKey() && n ? `<button class="line" data-a="kfind">위치 찾기 (${n})</button>` : ''; };
   let found = [];
   async function kakaoForm() {
@@ -162,7 +162,7 @@ export function createExtras(ctx) {
   const query = p => encodeURIComponent(p.addr || !p.la ? `${p.name || ''} ${p.addr || ''}`.trim() : `${p.la},${p.ln}`);
   function row(p) {
     const o = openId === p.id, K = KIND[p.k] || NONE, q = query(p), go = link(p.map) || link(p.kurl) || (q && 'https://www.google.com/maps/search/?api=1&query=' + q);
-    return `<div class="pl" id="pl-${esc(p.id)}"><button data-a="place" data-id="${esc(p.id)}" aria-expanded="${o}">${photoBox(p)}<span><b>${esc(p.name || '이름 없음')}</b><small>${K.join(' ')} · ${esc(p.addr || area(p))}</small></span>${chev}</button>${o ? `<div class="more">${q ? `<div class="gm"><iframe title="${esc(p.name)} 구글 지도" loading="lazy" referrerpolicy="no-referrer-when-downgrade" src="https://maps.google.com/maps?q=${q}&z=16&hl=ko&output=embed"></iframe></div>` : `<p style="margin:0;color:var(--sub)">이름이나 주소를 채우면 지도가 나와요.</p>`}<dl><dt>영업시간</dt><dd>${esc(p.hours || '미입력')}</dd>${p.guess ? '<dt>주소</dt><dd>AI가 짐작한 주소예요. 위 지도에서 맞는지 확인해 주세요.</dd>' : ''}<dt>메모</dt><dd>${esc(p.memo || '없음')}</dd>${p.rg && (p.approx || !p.la) ? '<dt>핀 위치</dt><dd>대략 위치예요. 수정에서 옮길 수 있어요.</dd>' : ''}</dl><div class="row wrap">${go ? `<a class="btn red" href="${esc(go)}" target="_blank" rel="noopener">지도 열기</a>` : ''}${link(p.insta) ? `<a class="btn" href="${esc(link(p.insta))}" target="_blank" rel="noopener">인스타</a>` : ''}<button data-a="pedit" data-id="${esc(p.id)}">수정</button><button class="line" data-a="pdel" data-id="${esc(p.id)}">삭제</button></div></div>` : ''}</div>`;
+    return `<div class="pl" id="pl-${esc(p.id)}"><button data-a="place" data-id="${esc(p.id)}" aria-expanded="${o}">${photoBox(p)}<span><b>${esc(p.name || '이름 없음')}</b><small>${K.join(' ')} · ${esc(p.addr || area(p))}</small></span>${chev}</button>${o ? `<div class="more">${q ? `<div class="gm"><iframe title="${esc(p.name)} 구글 지도" loading="lazy" referrerpolicy="no-referrer-when-downgrade" src="https://maps.google.com/maps?q=${q}&z=16&hl=ko&output=embed"></iframe></div>` : `<p style="margin:0;color:var(--sub)">이름이나 주소를 채우면 지도가 나와요.</p>`}<dl><dt>영업시간</dt><dd>${esc(p.hours || '미입력')}</dd><dt>메모</dt><dd>${esc(p.memo || '없음')}</dd></dl><div class="row wrap">${go ? `<a class="btn red" href="${esc(go)}" target="_blank" rel="noopener">지도 열기</a>` : ''}${link(p.insta) ? `<a class="btn" href="${esc(link(p.insta))}" target="_blank" rel="noopener">인스타</a>` : ''}<button data-a="pedit" data-id="${esc(p.id)}">수정</button><button class="line" data-a="pdel" data-id="${esc(p.id)}">삭제</button></div></div>` : ''}</div>`;
   }
   function food() {
     const c = new Map(); byKind().forEach(p => c.set(area(p), (c.get(area(p)) || 0) + 1)); if (rg && !c.has(rg)) c.set(rg, 0);
@@ -202,7 +202,7 @@ export function createExtras(ctx) {
   function pick() {
     const s = $('#pick svg'); fit(s, tmp.rg);
     s.querySelectorAll('path').forEach(e => { e.classList.toggle('on', e.dataset.t === tmp.rg); e.classList.toggle('off', !!tmp.rg && e.dataset.t !== tmp.rg); });
-    $('#f-r').textContent = !tmp.rg ? '비워 둬도 돼요. 넣으려면 시·도를 눌러 주세요.' : tmp.la ? `지역: ${tmp.rg} · ${tmp.approx ? 'AI가 짐작한 위치예요. ' : ''}다시 누르면 핀이 옮겨져요.` : `지역: ${tmp.rg} · 위치를 누르면 핀이 놓여요. 비워 두면 대략 위치에 표시돼요.`;
+    $('#f-r').textContent = !tmp.rg ? '비워 둬도 돼요. 넣으려면 시·도를 눌러 주세요.' : tmp.la ? `지역: ${tmp.rg} · 다시 누르면 핀이 옮겨져요.` : `지역: ${tmp.rg} · 위치를 누르면 핀이 놓여요.`;
     if (tmp.la) { const [x, y] = toScreen(s, $('#pick'), tmp.la, tmp.ln); $('#pp').innerHTML = `<span class="mk" style="left:${x}px;top:${y}px"><span>${(KIND[val('f-k')] || NONE)[0]}</span></span>`; } else $('#pp').innerHTML = '';
   }
 
