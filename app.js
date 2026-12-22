@@ -196,7 +196,7 @@ async function aiRun() {
 }
 
 /* ---- 버튼 동작 ---- */
-const extras = createExtras({ draw, open, close: () => D.open && D.close(), foot, toast, work, ready, pic, shrink, watch, banner, loading: () => loading,
+const extras = createExtras({ draw, open, close: () => D.open && D.close(), foot, toast, work, ready, pic, shrink, watch, banner, loading: () => loading, ai, pool, progress, settings, max: MAX_FILES,
   confirmDelete: (title, fn) => { yes = fn; open(`<h2>${esc(title)}</h2><p>사진과 내용이 드라이브에서 완전히 삭제되고, 되돌릴 수 없어요.</p>${foot(cancel, '<button class="red" data-a="yes">삭제</button>')}`); } });
 const A = {
   ...extras.actions,

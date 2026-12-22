@@ -24,22 +24,38 @@ const gemini = {
   },
   // blobs와 같은 순서의 태그 배열. 중간에 실패하면 그때까지의 결과와 error를 함께 돌려준다.
   async classify(blobs, request, tags, onProgress) {
-    const out = [];
-    for (let i = 0; i < blobs.length; i += BATCH) {
-      const part = blobs.slice(i, i + BATCH);
-      try {
-        const parts = [{ text: `사진 ${part.length}장을 분류해 태그를 달아 줘. 사진마다 어울리는 태그를 1~4개 고르고, 사용자 요청에 나온 태그 이름은 그대로 써. 이미 쓰는 태그를 우선하고, 맞는 것이 없으면 짧은 한국어 태그를 새로 만들어. index는 0부터 사진 순서야.\n이미 쓰는 태그: ${JSON.stringify(tags)}\n사용자 요청: ${JSON.stringify(request)}` }];
-        for (const [k, b] of part.entries()) parts.push({ text: `사진 ${k}` }, { inlineData: { mimeType: 'image/jpeg', data: await b64(b) } });
-        const d = await call(`models/${encodeURIComponent(store.get('aiModel'))}:generateContent`, { contents: [{ role: 'user', parts }], generationConfig: { responseMimeType: 'application/json',
-          responseSchema: { type: 'ARRAY', items: { type: 'OBJECT', properties: { index: { type: 'INTEGER' }, tags: { type: 'ARRAY', items: { type: 'STRING' } } }, required: ['index', 'tags'] } } } });
-        const text = (d.candidates?.[0]?.content?.parts || []).filter(p => !p.thought).map(p => p.text || '').join('');
-        let list; try { list = JSON.parse(text); } catch { throw new Error('AI 답을 읽지 못했어요. 다시 해 주세요.'); }
-        const got = part.map(() => []);
-        if (Array.isArray(list)) list.forEach(x => { if (got[x?.index] && Array.isArray(x.tags)) got[x.index] = parseTags(x.tags.join(',')).map(t => t.slice(0, 20)).slice(0, 5); });
-        out.push(...got); onProgress?.(out.length);
-      } catch (error) { return { tags: out, error }; }
-    }
-    return { tags: out };
+    const r = await ask(blobs, n => `사진 ${n}장을 분류해 태그를 달아 줘. 사진마다 어울리는 태그를 1~4개 고르고, 사용자 요청에 나온 태그 이름은 그대로 써. 이미 쓰는 태그를 우선하고, 맞는 것이 없으면 짧은 한국어 태그를 새로 만들어.\n이미 쓰는 태그: ${JSON.stringify(tags)}\n사용자 요청: ${JSON.stringify(request)}`,
+      { tags: { type: 'ARRAY', items: { type: 'STRING' } } }, onProgress);
+    return { tags: r.list.map(x => (Array.isArray(x?.tags) ? parseTags(x.tags.join(',')).map(t => t.slice(0, 20)).slice(0, 5) : [])), error: r.error };
+  },
+  // 캡처에서 장소(places)나 상품(wishes) 정보를 읽는다. 못 읽은 사진은 빈 객체
+  async extract(type, blobs, groups, onProgress) {
+    const T = { type: 'STRING' }, N = { type: 'NUMBER' }, common = '사진에 보이는 글자와 내용만 근거로 삼고, 보이지 않는 정보는 지어내지 말고 빈 문자열이나 0으로 둬.';
+    const r = type === 'places'
+      ? await ask(blobs, n => `사진 ${n}장은 가 보고 싶은 식당, 카페, 숙소를 캡처한 거야. ${common}\nkind: 식당이면 food, 카페나 디저트면 cafe, 숙소면 stay, 모르면 빈 문자열\nname: 장소 이름\naddress: 사진에 적힌 주소나 지역. 시·도를 알 수 있으면 맨 앞에 써 (예: 강원 강릉시 사천면)\nhours: 영업시간\nmemo: 메뉴나 특징을 한국어 한 줄로\nlat, lng: address가 있을 때만 그 시·군·구나 동의 대략적인 위도와 경도`,
+        { kind: T, name: T, address: T, hours: T, memo: T, lat: N, lng: N }, onProgress)
+      : await ask(blobs, n => `사진 ${n}장은 사고 싶은 상품을 캡처한 거야. ${common}\nname: 상품명 (글자가 없으면 보이는 물건을 짧게)\nshop: 판매처나 브랜드\nprice: 원화 판매가 숫자. 할인가가 있으면 할인가\ngroup: 상품 종류를 짧은 한국어로. 맞는 게 있으면 기존 그룹을 써: ${JSON.stringify(groups)}\nmemo: 색상, 옵션 같은 특징을 한국어 한 줄로`,
+        { name: T, shop: T, price: N, group: T, memo: T }, onProgress);
+    const text = (v, n) => (typeof v === 'string' ? v.trim().slice(0, n) : '');
+    return { list: r.list.map(x => { const o = {}; for (const [k, v] of Object.entries(x || {})) o[k] = typeof v === 'number' ? v : text(v, k === 'memo' ? 200 : 80); return o; }), error: r.error };
   },
 };
+// 사진을 10장씩 보내고 사진 순서대로 답을 모은다
+async function ask(blobs, prompt, properties, onProgress) {
+  const list = [];
+  for (let i = 0; i < blobs.length; i += BATCH) {
+    const part = blobs.slice(i, i + BATCH);
+    try {
+      const parts = [{ text: prompt(part.length) + '\nindex는 0부터 사진 순서야.' }];
+      for (const [k, b] of part.entries()) parts.push({ text: `사진 ${k}` }, { inlineData: { mimeType: 'image/jpeg', data: await b64(b) } });
+      const d = await call(`models/${encodeURIComponent(store.get('aiModel'))}:generateContent`, { contents: [{ role: 'user', parts }], generationConfig: { responseMimeType: 'application/json',
+        responseSchema: { type: 'ARRAY', items: { type: 'OBJECT', properties: { index: { type: 'INTEGER' }, ...properties }, required: ['index', ...Object.keys(properties)] } } } });
+      const text = (d.candidates?.[0]?.content?.parts || []).filter(p => !p.thought).map(p => p.text || '').join('');
+      let got; try { got = JSON.parse(text); } catch { throw new Error('AI 답을 읽지 못했어요. 다시 해 주세요.'); }
+      const out = part.map(() => null); if (Array.isArray(got)) got.forEach(x => { if (x && x.index in out) out[x.index] = x; });
+      list.push(...out); onProgress?.(list.length);
+    } catch (error) { return { list, error }; }
+  }
+  return { list };
+}
 export const ai = gemini;
