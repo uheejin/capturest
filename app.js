@@ -48,10 +48,10 @@ function masonry(list, empty = '아직 핀이 없어요.') {
 }
 const banner = () => (notice || !drive.connected() ? `<div class="msg"><span>${esc(notice || '사진을 올리거나 고치려면 드라이브에 연결하세요.')}</span><button data-a="${drive.connected() ? 'reload' : 'login'}">${drive.connected() ? '다시 시도' : '연결'}</button></div>` : '');
 const setBtn = `<button class="row" data-a="settings">${gear}설정</button>`;
-// 홈 맨 위: 설정은 항상, 연결 버튼은 연결이 끊겼을 때만 설정 오른쪽에 나온다
-function util() {
+// 홈 제목 오른쪽: [구글 연결] [설정] [+ 핀 올리기]. 구글 연결은 끊겼을 때만 보인다
+function homeHead() {
   const on = drive.connected();
-  return `${on && notice ? banner() : ''}<div class="row util">${on ? '' : `<span>${esc(notice || '드라이브 연결이 끝났어요')}</span>`}${setBtn}<button class="dark" data-a="login" ${on ? 'hidden' : ''}>구글 연결</button></div>`;
+  return `${notice ? (on ? banner() : `<div class="msg"><span>${esc(notice)}</span></div>`) : ''}<header class="row sp wrap"><h1>캡처레스트</h1><div class="row tools"><button class="dark" data-a="login" ${on ? 'hidden' : ''}>구글 연결</button><button data-a="settings">설정</button><button class="red" data-a="upload">+ 핀 올리기</button></div></header>`;
 }
 function start() {
   return `<div class="start"><img src="icon-192.png" alt=""><h1>캡처레스트</h1>${CLIENT_ID
@@ -61,7 +61,7 @@ function start() {
 function home() {
   const u = unsorted().length, all = !filter.size, list = pins.filter(p => all || [...filter].some(t => has(p, t)));
   const chip = (t, l, n, on) => `<button data-a="chip" data-t="${esc(t)}" aria-pressed="${on}">${esc(l)}<small>${plural(n)}</small></button>`;
-  return `${util()}<header class="row sp"><h1>캡처레스트</h1><button class="red" data-a="upload">+ 핀 올리기</button></header>
+  return `${homeHead()}
   <div class="chips" id="chips">${chip('', '전체', pins.length, all)}${counts().map(([t, n]) => chip(t, '#' + t, n, filter.has(t))).join('')}${u ? chip(U, U, u, filter.has(U)) : ''}</div>
   <div class="row sp info"><span>핀 ${plural(list.length)}개</span><button class="line" data-a="aipick" ${u ? '' : 'disabled'}>AI 태그 정리${u ? ` (${plural(u)})` : ''}</button></div>${masonry(list, '첫 핀을 올려 보세요.')}`;
 }
@@ -175,7 +175,7 @@ async function refresh() {
 const detail = p => { cur = p; open(`${img(p, 'hero')}<label>태그<input id="d-tags" value="${esc(p.tags.join(', '))}" placeholder="쉼표로 여러 개 입력"></label>${sug('d-tags')}<label>메모<textarea id="d-memo" rows="2" placeholder="기억할 내용">${esc(p.memo)}</textarea></label><div class="row sp"><button class="line" data-a="del1">삭제</button><div class="row"><button data-a="close">닫기</button><button class="red" data-a="save">저장</button></div></div>`); };
 const ask = (n, fn) => { yes = fn; open(`<h2>사진 ${plural(n)}장을 삭제할까요?</h2><p>구글드라이브의 파일까지 완전히 삭제되고, 휴지통에도 남지 않아요.</p>${foot(cancel, '<button class="red" data-a="yes">삭제</button>')}`); };
 const upload = () => { if (!ready()) return; files = []; open(`<h2>핀 올리기</h2><label class="drop"><input id="u-file" type="file" accept="image/*" multiple><span>앨범에서 사진 고르기</span><span style="color:var(--sub);font-weight:400;font-size:15px">한 번에 ${MAX_FILES}장까지, 용량은 자동으로 줄여요</span></label><div class="th" id="u-th"></div><label>태그<input id="u-tags" placeholder="비워 두면 미분류로 저장돼요"></label>${sug('u-tags')}${foot(cancel, '<button class="red" data-a="doup" id="u-go" disabled>올리기</button>')}`); };
-const settings = () => open(`<h2>설정</h2><p>구글드라이브 ${drive.connected() ? '연결됨' : '연결 끊김'}${store.get('email') ? ' · ' + esc(store.get('email')) : ''}</p><div class="row wrap"><button data-a="login">다시 연결</button><button data-a="logout">이 기기에서 연결 해제</button></div>
+const settings = () => open(`<h2>설정</h2><p>구글드라이브 ${drive.connected() ? '연결됨' : '연결 끊김'}${store.get('email') ? ' · ' + esc(store.get('email')) : ''}</p><div class="row">${drive.connected() ? '<button data-a="logout">이 기기에서 연결 해제</button>' : '<button class="dark" data-a="login">다시 연결</button>'}</div>
   <label>Gemini API 키<input id="s-key" type="password" autocomplete="off" value="${esc(store.get('aiKey') || '')}" placeholder="AI 태그 정리를 쓸 때만 필요해요"></label><button data-a="models">모델 불러오기</button>
   <label id="s-ml" ${store.get('aiModel') ? '' : 'hidden'}>AI 모델<select id="s-model">${store.get('aiModel') ? `<option>${esc(store.get('aiModel'))}</option>` : ''}</select></label>
   <p style="font-size:15px">키는 이 기기에만 저장돼요. 결제를 연결하지 않은 프로젝트의 키를 쓰면 요금이 나오지 않아요.</p>${foot('<button data-a="close">닫기</button>', '<button class="red" data-a="savekey">저장</button>')}`);
