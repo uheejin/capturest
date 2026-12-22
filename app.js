@@ -66,7 +66,7 @@ function boardsHtml() {
   const f = s ? pins.filter(p => (p.tags.join(' ') + ' ' + p.memo).toLowerCase().includes(s)) : [];
   return `${c.length ? `<div class="boards">${c.map(([t, n]) => { const x = pins.filter(p => has(p, t)); return `<button class="board" data-a="board" data-t="${esc(t)}"><span class="col3">${[0, 1, 2].map(i => (x[i] ? img(x[i]) : '<span></span>')).join('')}</span><b>${esc(t)}</b><small>핀 ${plural(n)}개</small></button>`; }).join('')}</div>` : ''}${f.length ? `<h2 style="margin:28px 0 12px">핀 ${plural(f.length)}개</h2>${masonry(f)}` : ''}${!c.length && !f.length ? `<p class="empty">${s ? '찾는 보드나 핀이 없어요.' : '핀에 태그를 달면 보드가 생겨요.'}</p>` : ''}`;
 }
-const saved = () => `${banner()}<header class="row sp"><h1>저장됨</h1><button class="icon" data-a="settings" aria-label="설정">${gear}</button></header>
+const saved = () => `${banner()}<header class="row sp"><h1>저장됨</h1><button class="row" data-a="settings">${gear}설정</button></header>
   <div style="margin:14px 0 10px"><input id="q" type="search" placeholder="보드, 핀 검색" aria-label="보드, 핀 검색" value="${esc(q)}"></div>
   <div class="row"><button data-a="sort" data-t="count" aria-pressed="${sort === 'count'}">많은 순</button><button data-a="sort" data-t="name" aria-pressed="${sort === 'name'}">이름순</button></div><div id="res">${boardsHtml()}</div>`;
 const inBoard = () => pins.filter(p => has(p, board));
