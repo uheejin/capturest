@@ -20,6 +20,8 @@ Google AI Studio(aistudio.google.com)에서 결제를 연결하지 않은 프로
 ## 저장 방식
 드라이브의 `캡처레스트` 폴더에 사진(JPEG)과 `tags.json`이 들어갑니다. 사진의 설명 칸에도 태그를 적어 드라이브 검색으로 찾을 수 있습니다. 드라이브에 직접 넣은 사진은 앱에 보이지 않습니다.
 
+맛집과 위시는 그 안의 `맛집·위시` 폴더에 `lists.json`과 사진으로 저장됩니다. 핀 위치와 영업시간은 직접 입력합니다(자동 조회는 구글 결제 등록이 필요). 시·도 경계는 통계청 2018년 자료라 군위군이 경북으로 그려집니다.
+
 ## 파일
-`app.js` 화면 · `drive.js` 드라이브 · `ai.js` AI(교체 가능) · `config.js` 설정 · `test/e2e.cjs` 시험(Playwright 필요)
+`app.js` 화면 · `extras.js` 맛집·위시 · `kr.js` 지도 경계 · `drive.js` 드라이브 · `ai.js` AI(교체 가능) · `config.js` 설정 · `test/e2e.cjs` 시험(Playwright 필요)
 자동 업로드를 붙일 때는 `drive.js`의 `newIds`, `uploadImage`, `change`를 그대로 쓰면 됩니다.

@@ -2,6 +2,7 @@ import { CLIENT_ID, MAX_WIDTH, MAX_BYTES, MAX_FILES } from './config.js';
 import { UNSORTED as U, esc, parseTags, store, pool } from './util.js';
 import * as drive from './drive.js';
 import { ai } from './ai.js';
+import { createExtras } from './extras.js';
 
 const $ = s => document.querySelector(s), D = $('#dlg');
 const PAGE = 60;
@@ -30,7 +31,8 @@ async function pump() {
   }
 }
 function trim() { if (urls.size < 400) return; const used = new Set([...document.querySelectorAll('img[data-img]')].map(i => i.dataset.img)); for (const [id, u] of urls) { if (urls.size < 300) break; if (!used.has(id)) { URL.revokeObjectURL(u); urls.delete(id); } } }
-const img = (p, cls = '') => { return `<img ${cls && `class="${cls}"`} data-img="${esc(p.id)}" alt="${esc(p.tags.join(', ') || U)} 핀">`; };
+const pic = (id, alt = '', cls = '') => `<img ${cls && `class="${cls}"`} data-img="${esc(id)}" alt="${esc(alt)}">`;
+const img = (p, cls) => pic(p.id, (p.tags.join(', ') || U) + ' 핀', cls);
 const watch = root => root.querySelectorAll('img[data-img]:not(.on)').forEach(i => (urls.has(i.dataset.img) ? show(i) : io.observe(i)));
 
 /* ---- 화면 ---- */
@@ -84,16 +86,17 @@ function inside() {
 const moreIo = new IntersectionObserver(es => { if (es.some(e => e.isIntersecting)) { shown += PAGE; draw(); } }, { rootMargin: '1200px' });
 function draw(top) {
   if (top) shown = PAGE;
-  if (board && !pins.some(p => has(p, board))) { board = null; sel = null; top = 1; }
+  if (view === 'saved' && board && !pins.some(p => has(p, board))) { board = null; sel = null; top = 1; }
   for (const t of filter) if (!pins.some(p => has(p, t))) filter.delete(t);
-  const app = $('#app'), first = !pins.length && !drive.connected();
+  const app = $('#app'), first = !pins.length && extras.isEmpty() && !drive.connected();
   if (first || !CLIENT_ID) { app.innerHTML = start(); $('#nav').hidden = true; return; }
   const x = $('#chips')?.scrollLeft, y = scrollY, typing = document.activeElement?.id === 'q';
-  app.innerHTML = view === 'home' ? home() : board ? inside() : saved();
+  app.innerHTML = view === 'home' ? home() : extras.views[view] ? extras.views[view]() : board ? inside() : saved();
   if ($('#chips')) $('#chips').scrollLeft = x || 0;
   if (typing && $('#q')) { $('#q').focus(); $('#q').setSelectionRange(q.length, q.length); }
   $('#nav').hidden = !!sel;
   document.querySelectorAll('#nav button').forEach(b => (b.dataset.a === view ? b.setAttribute('aria-current', 'page') : b.removeAttribute('aria-current')));
+  if (view === 'food') extras.pins();
   scrollTo(0, top ? 0 : y); after(app);
 }
 function after(root) { watch(root); moreIo.disconnect(); const m = $('#more'); if (m) moreIo.observe(m); }
@@ -164,7 +167,7 @@ async function doUpload() {
 async function refresh() {
   if (!drive.connected() || loading) return;
   loading = true; notice = ''; draw();
-  try { pins = await drive.load(); keep(); } catch (e) { console.error(e); notice = e.message; }
+  try { pins = await drive.load(); keep(); draw(); await extras.load(); } catch (e) { console.error(e); notice = e.message; }
   loading = false; if (sel) sel = new Set([...sel].filter(id => pins.some(p => p.id === id))); draw();
 }
 
@@ -193,7 +196,11 @@ async function aiRun() {
 }
 
 /* ---- 버튼 동작 ---- */
+const extras = createExtras({ draw, open, close: () => D.open && D.close(), foot, toast, work, ready, pic, shrink, watch, banner, loading: () => loading,
+  confirmDelete: (title, fn) => { yes = fn; open(`<h2>${esc(title)}</h2><p>사진과 내용이 드라이브에서 완전히 삭제되고, 되돌릴 수 없어요.</p>${foot(cancel, '<button class="red" data-a="yes">삭제</button>')}`); } });
 const A = {
+  ...extras.actions,
+  food() { view = 'food'; sel = null; draw(1); }, wish() { view = 'wish'; sel = null; draw(1); },
   home() { view = 'home'; sel = null; draw(1); }, saved() { view = 'saved'; board = null; sel = null; draw(1); },
   login() { drive.login(); }, reload: refresh, upload, settings, aiask: aiAsk,
   chip(b) { const t = b.dataset.t; t ? (filter.has(t) ? filter.delete(t) : filter.add(t)) : filter.clear(); shown = PAGE; draw(); },
@@ -230,7 +237,7 @@ document.addEventListener('change', async e => {
   if (l.length > MAX_FILES || bad) { const m = document.createElement('p'); m.style.gridColumn = '1/-1'; m.textContent = (l.length > MAX_FILES ? `앞의 ${MAX_FILES}장만 골랐어요. ` : '') + (bad ? `${bad}장은 읽지 못했어요.` : ''); th.append(m); }
 });
 let lc = cols(); addEventListener('resize', () => { if (cols() !== lc) { lc = cols(); draw(); } });
-document.addEventListener('visibilitychange', () => { if (!document.hidden && !busy && !D.open && !sel) draw(); });
+document.addEventListener('visibilitychange', () => { if (!document.hidden && !busy && !D.open && !sel && view !== 'food') draw(); });
 
 notice = drive.finishLogin();
 draw(1); refresh();

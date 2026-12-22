@@ -29,7 +29,7 @@ export function finishLogin() {
   store.set('token', { t: h.get('access_token'), exp: Date.now() + (+h.get('expires_in') - 60) * 1000 });
   return '';
 }
-export function forget() { ['token', 'email', 'ids', 'pins'].forEach(k => store.set(k, null)); }
+export function forget() { ['token', 'email', 'ids', 'pins', 'lists'].forEach(k => store.set(k, null)); }
 
 /* ---- 요청 ---- */
 async function req(url, opt = {}, okStatus = []) {
@@ -57,10 +57,10 @@ function multipart(meta, blob, type) {
 
 /* ---- 폴더와 태그 목록 ---- */
 let ids = store.get('ids') || {}, orphans = [];
-async function locate(key, name, extra) {
+async function locate(key, name, extra, parent) {
   if (ids[key]) {
     const r = await req(`${API}/${ids[key]}?fields=id,trashed,parents`, {}, [404]);
-    if (r.ok) { const f = await r.json(); if (!f.trashed && (key === 'folder' || f.parents?.includes(ids.folder))) return true; }
+    if (r.ok) { const f = await r.json(); if (!f.trashed && (!parent || f.parents?.includes(parent))) return true; }
     delete ids[key];
   }
   const q = new URLSearchParams({ q: `name='${name}' and trashed=false and ${extra}`, orderBy: 'createdTime', fields: 'files(id)', pageSize: '1' });
@@ -97,7 +97,7 @@ export async function load() {
   if (!await locate('folder', FOLDER, `mimeType='${FOLDER_TYPE}'`)) {
     ids = { folder: (await json(API + '?fields=id', jsonBody('POST', { name: FOLDER, mimeType: FOLDER_TYPE }))).id }; store.set('ids', ids);
   }
-  if (!await locate('index', INDEX, `'${ids.folder}' in parents`)) {
+  if (!await locate('index', INDEX, `'${ids.folder}' in parents`, ids.folder)) {
     const m = multipart({ name: INDEX, parents: [ids.folder], mimeType: 'application/json' }, '{"version":1,"pins":[]}', 'application/json');
     ids.index = (await json(UP + '?uploadType=multipart&fields=id', { method: 'POST', ...m })).id; store.set('ids', ids);
   }
@@ -119,6 +119,37 @@ export function change(fn) {
   });
   chain = job.catch(() => {}); return job;
 }
+/* ---- 맛집·위시: 하위 폴더에 lists.json과 사진을 따로 둔다 ---- */
+const SUB = '맛집·위시', LISTS = 'lists.json';
+const findSub = () => locate('sub', SUB, `mimeType='${FOLDER_TYPE}' and '${ids.folder}' in parents`, ids.folder);
+const findLists = () => locate('lists', LISTS, `'${ids.sub}' in parents`, ids.sub);
+async function readLists() {
+  const r = await req(`${API}/${ids.lists}?alt=media`);
+  let d; try { d = JSON.parse(await r.text()); } catch {}
+  if (!d || !Array.isArray(d.places) || !Array.isArray(d.wishes)) throw new Error('드라이브의 lists.json을 읽을 수 없어요. 파일이 바뀌었는지 확인해 주세요.');
+  return d;
+}
+async function ensureSub() {
+  if (await findSub()) return;
+  ids.sub = (await json(API + '?fields=id', jsonBody('POST', { name: SUB, mimeType: FOLDER_TYPE, parents: [ids.folder] }))).id; store.set('ids', ids);
+}
+export const loadLists = async () => (await findSub() && await findLists() ? readLists() : { places: [], wishes: [] });
+let listChain = Promise.resolve();
+const inLine = fn => { const job = listChain.then(fn); listChain = job.catch(() => {}); return job; };
+// change()처럼 드라이브의 최신 목록에 바꾼 것만 적용하고, 저장된 목록을 돌려준다
+export const changeLists = fn => inLine(async () => {
+  await ensureSub();
+  const has = await findLists(), d = has ? await readLists() : { version: 1, places: [], wishes: [] };
+  fn(d); const text = JSON.stringify(d, null, 1);
+  if (has) await req(`${UP}/${ids.lists}?uploadType=media`, { method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: text });
+  else { ids.lists = (await json(UP + '?uploadType=multipart&fields=id', { method: 'POST', ...multipart({ name: LISTS, parents: [ids.sub], mimeType: 'application/json' }, text, 'application/json') })).id; store.set('ids', ids); }
+  return d;
+});
+export const uploadPhoto = (id, blob, name) => inLine(async () => {
+  await ensureSub();
+  await req(UP + '?uploadType=multipart&fields=id', { method: 'POST', ...multipart({ id, name: name + '.jpg', parents: [ids.sub], mimeType: 'image/jpeg' }, blob, 'image/jpeg') }, [409]);
+});
+
 /* ---- 사진 ---- */
 export const newIds = async n => (await json(`${API}/generateIds?count=${n}&type=files`)).ids;
 export async function uploadImage(p, blob) {
