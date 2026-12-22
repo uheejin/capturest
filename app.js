@@ -161,24 +161,33 @@ async function shrink(f) {
     throw new Error('사진을 줄이지 못했어요.');
   } finally { clearTimeout(t); URL.revokeObjectURL(u); if (c) c.width = c.height = 0; }
 }
+// 사진 여러 장 올리기. 홈·맛집·위시가 함께 쓰고, 무엇으로 저장할지는 job이 정한다
+let job = null;
+function openUpload(j) {
+  if (!ready()) return; job = j; files = [];
+  open(`<h2>${j.title}</h2><label class="drop"><input id="u-file" type="file" accept="image/*" multiple><span>앨범에서 사진 고르기</span><span style="color:var(--sub);font-weight:400;font-size:15px">한 번에 ${MAX_FILES}장까지, 용량은 자동으로 줄여요</span></label><div class="th" id="u-th"></div>${j.fields()}${foot(cancel, '<button class="red" data-a="doup" id="u-go" disabled>올리기</button>')}`);
+}
+const pinJob = {
+  title: '핀 올리기', fields: () => `<label>태그<input id="u-tags" placeholder="비워 두면 미분류로 저장돼요"></label>${sug('u-tags')}`, read: () => parseTags($('#u-tags').value),
+  make: (f, tags) => ({ id: f.id, name: f.name, tags: [...tags], memo: '', at: f.at, w: f.w, h: f.h }), send: (p, f) => drive.uploadImage(p, f.blob),
+  async commit(done) { await drive.change(m => done.forEach(p => m.set(p.id, p))); pins = [...done, ...pins.filter(p => !done.some(d => d.id === p.id))]; keep(); },
+  after() { view = 'home'; filter.clear(); }, done: n => `핀 ${n}개를 올렸어요`,
+};
 async function doUpload() {
-  if ($('#u-tags')) files.tags = parseTags($('#u-tags').value);
-  const list = files, tags = list.tags, total = list.length, at = Date.now(); let n = 0, lock, r = [], err;
-  progress('핀을 올리고 있어요', 0, total);
+  if ($('#u-file')) files.v = job.read();
+  const list = files, v = list.v, total = list.length, at = Date.now(); let n = 0, lock, r = [], err;
+  progress('사진을 올리고 있어요', 0, total);
   try { lock = await navigator.wakeLock?.request('screen'); } catch {} // 올리는 동안 화면이 꺼지지 않게
   try {
-    const fresh = list.filter(f => !f.id), ids = fresh.length ? await drive.newIds(fresh.length) : []; fresh.forEach((f, i) => { f.id = ids[i]; });
-    r = await pool(list, 3, async (f, i) => {
-      const p = { id: f.id, name: f.name, tags: [...tags], memo: '', at: f.at ||= new Date(at - i).toISOString(), w: f.w, h: f.h };
-      await drive.uploadImage(p, f.blob); await drive.cacheImage(p.id, f.blob); progress('', ++n, total); return p;
-    });
+    const fresh = list.filter(f => !f.id), ids = fresh.length ? await drive.newIds(fresh.length) : []; fresh.forEach((f, i) => { f.id = ids[i]; f.at = new Date(at - i).toISOString(); });
+    r = await pool(list, 3, async f => { const p = job.make(f, v); await job.send(p, f); await drive.cacheImage(f.id, f.blob); progress('', ++n, total); return p; });
     err = r.find(x => x.err)?.err; const done = r.filter(x => x.ok).map(x => x.ok);
-    if (done.length) { await drive.change(m => done.forEach(p => m.set(p.id, p))); pins = [...done, ...pins.filter(p => !done.some(d => d.id === p.id))]; keep(); }
+    if (done.length) await job.commit(done);
   } catch (e) { err = e; r = []; } finally { lock?.release().catch(() => {}); }
   if (err) console.error(err);
   // 실패한 사진은 버리지 않고 이유와 함께 남겨 다시 올릴 수 있게 한다(같은 id라 두 번 올라가지 않는다)
-  const left = list.filter((f, i) => !r[i]?.ok); left.tags = tags; files = left; view = 'home'; filter.clear();
-  if (!left.length) { D.close(); draw(1); return toast(`핀 ${total}개를 올렸어요`); }
+  const left = list.filter((f, i) => !r[i]?.ok); left.v = v; files = left; job.after();
+  if (!left.length) { D.close(); draw(1); return toast(job.done(total)); }
   draw(1); const relog = err instanceof drive.AuthError;
   open(`<h2>${total}장 중 ${total - left.length}장을 올렸어요</h2><p class="warn">${left.length}장이 남았어요.<br>이유: ${esc(err?.message || '알 수 없는 오류')}</p>${relog ? '<p>다시 연결한 뒤 남은 사진을 골라 올려 주세요.</p>' : ''}${foot('<button data-a="close">닫기</button>', relog ? '<button class="red" data-a="login">구글 연결</button>' : `<button class="red" data-a="doup">남은 ${left.length}장 다시 올리기</button>`)}`);
 }
@@ -192,7 +201,7 @@ async function refresh() {
 /* ---- 창 내용 ---- */
 const detail = p => { cur = p; open(`${img(p, 'hero')}<label>태그<input id="d-tags" value="${esc(p.tags.join(', '))}" placeholder="쉼표로 여러 개 입력"></label>${sug('d-tags')}<label>메모<textarea id="d-memo" rows="2" placeholder="기억할 내용">${esc(p.memo)}</textarea></label><div class="row sp"><button class="line" data-a="del1">삭제</button><div class="row"><button data-a="close">닫기</button><button class="red" data-a="save">저장</button></div></div>`); };
 const ask = (n, fn) => { yes = fn; open(`<h2>사진 ${plural(n)}장을 삭제할까요?</h2><p>구글드라이브의 파일까지 완전히 삭제되고, 휴지통에도 남지 않아요.</p>${foot(cancel, '<button class="red" data-a="yes">삭제</button>')}`); };
-const upload = () => { if (!ready()) return; files = []; open(`<h2>핀 올리기</h2><label class="drop"><input id="u-file" type="file" accept="image/*" multiple><span>앨범에서 사진 고르기</span><span style="color:var(--sub);font-weight:400;font-size:15px">한 번에 ${MAX_FILES}장까지, 용량은 자동으로 줄여요</span></label><div class="th" id="u-th"></div><label>태그<input id="u-tags" placeholder="비워 두면 미분류로 저장돼요"></label>${sug('u-tags')}${foot(cancel, '<button class="red" data-a="doup" id="u-go" disabled>올리기</button>')}`); };
+const upload = () => openUpload(pinJob);
 const settings = () => open(`<h2>설정</h2><p>구글드라이브 ${drive.connected() ? '연결됨' : '연결 끊김'}${store.get('email') ? ' · ' + esc(store.get('email')) : ''}</p><div class="row">${drive.connected() ? '<button data-a="logout">이 기기에서 연결 해제</button>' : '<button class="dark" data-a="login">다시 연결</button>'}</div>
   <label>Gemini API 키<input id="s-key" type="password" autocomplete="off" value="${esc(store.get('aiKey') || '')}" placeholder="AI 태그 정리를 쓸 때만 필요해요"></label><button data-a="models">모델 불러오기</button>
   <label id="s-ml" ${store.get('aiModel') ? '' : 'hidden'}>AI 모델<select id="s-model">${store.get('aiModel') ? `<option>${esc(store.get('aiModel'))}</option>` : ''}</select></label>
@@ -216,7 +225,7 @@ async function aiRun() {
 }
 
 /* ---- 버튼 동작 ---- */
-const extras = createExtras({ draw, open, close: () => D.open && D.close(), foot, toast, work, ready, pic, shrink, watch, banner, loading: () => loading, ai, pool, progress, settings, max: MAX_FILES,
+const extras = createExtras({ draw, open, close: () => D.open && D.close(), foot, toast, work, ready, pic, shrink, watch, banner, loading: () => loading, ai, pool, progress, settings, openUpload, max: MAX_FILES,
   confirmDelete: (title, fn) => { yes = fn; open(`<h2>${esc(title)}</h2><p>사진과 내용이 드라이브에서 완전히 삭제되고, 되돌릴 수 없어요.</p>${foot(cancel, '<button class="red" data-a="yes">삭제</button>')}`); } });
 const A = {
   ...extras.actions,

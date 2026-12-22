@@ -145,10 +145,14 @@ export const changeLists = fn => inLine(async () => {
   else { ids.lists = (await json(UP + '?uploadType=multipart&fields=id', { method: 'POST', ...multipart({ name: LISTS, parents: [ids.sub], mimeType: 'application/json' }, text, 'application/json') })).id; store.set('ids', ids); }
   return d;
 });
-export const uploadPhoto = (id, blob, name) => inLine(async () => {
-  await ensureSub();
-  await req(UP + '?uploadType=multipart&fields=id', { method: 'POST', ...multipart({ id, name: name + '.jpg', parents: [ids.sub], mimeType: 'image/jpeg' }, blob, 'image/jpeg') }, [409]);
-});
+// 폴더는 한 번만 준비하고 사진은 여러 장을 함께 올린다
+let subReady = null;
+const sub = () => (subReady ||= inLine(ensureSub).catch(e => { subReady = null; throw e; }));
+export async function uploadPhoto(id, blob, name) {
+  await sub();
+  try { await req(UP + '?uploadType=multipart&fields=id', { method: 'POST', ...multipart({ id, name: name + '.jpg', parents: [ids.sub], mimeType: 'image/jpeg' }, blob, 'image/jpeg') }, [409]); }
+  catch (e) { if (e.status === 404) subReady = null; throw e; } // 폴더가 지워졌으면 다음에 다시 만든다
+}
 
 /* ---- 사진 ---- */
 export const newIds = async n => (await json(`${API}/generateIds?count=${n}&type=files`)).ids;

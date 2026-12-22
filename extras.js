@@ -35,12 +35,12 @@ export function createExtras(ctx) {
   const photoBox = p => (p.photo ? pic(p.photo) : '<span class="noimg"></span>');
 
   /* ---- 저장: 드라이브에 저장된 뒤에만 화면을 바꾼다 ---- */
-  async function save(list, item, isNew) {
+  async function save(list, item) {
     const old = item.photo; let up = '';
     if (shot) { [up] = await drive.newIds(1); await drive.uploadPhoto(up, shot.blob, item.name || '사진'); await drive.cacheImage(up, shot.blob); item.photo = up; }
     let found = true;
     try {
-      data = await drive.changeLists(d => { const i = d[list].findIndex(x => x.id === item.id); if (i >= 0) d[list][i] = item; else if (isNew) d[list].unshift(item); else found = false; });
+      data = await drive.changeLists(d => { const i = d[list].findIndex(x => x.id === item.id); if (i >= 0) d[list][i] = item; else found = false; });
     } catch (e) { if (up) drive.removeImage(up).catch(() => {}); throw e; }
     keep();
     const unused = found ? up && old : up; // 바뀐 옛 사진, 또는 저장할 곳이 없어진 새 사진
@@ -54,6 +54,13 @@ export function createExtras(ctx) {
       data = await drive.changeLists(d => { d[list] = d[list].filter(x => x.id !== item.id); }); keep(); close(); draw(); toast('삭제했어요');
     });
   }
+  // 여러 장 올리기: 사진마다 항목 하나. 자세한 내용은 수정에서 적는다. id를 사진 id로 만들어 다시 올려도 겹치지 않는다
+  const batch = (type, o) => ({ ...o, send: (it, f) => drive.uploadPhoto(it.photo, f.blob, f.name.replace(/\.jpg$/, '')),
+    async commit(done) { data = await drive.changeLists(d => { const have = new Set(d[type].map(x => x.id)); d[type].unshift(...done.filter(x => !have.has(x.id))); }); keep(); } });
+  const placeJob = batch('places', { title: '장소 추가', fields: () => `<label>구분<select id="u-k"><option value="">${NONE.join(' ')}</option>${Object.entries(KIND).map(([k, t]) => `<option value="${k}" ${kind === k ? 'selected' : ''}>${t.join(' ')}</option>`).join('')}</select></label>`, read: () => val('u-k'),
+    make: (f, k) => ({ id: 'p-' + f.id, at: f.at, photo: f.id, k, name: '', addr: '', rg: '', la: 0, ln: 0, hours: '', memo: '' }), after() { openId = ''; rg = ''; kind = ''; }, done: n => `장소 ${n}곳을 올렸어요` });
+  const wishJob = batch('wishes', { title: '위시 추가', fields: () => `<label>그룹<input id="u-g" value="${esc(wg === '기타' ? '' : wg)}" placeholder="비워 두면 기타로 저장돼요"></label><div class="edit">${groups().map(g => `<button data-a="ugroup" data-t="${esc(g)}">${esc(g)}</button>`).join('')}</div>`, read: () => val('u-g'),
+    make: (f, g) => ({ id: 'w-' + f.id, at: f.at, photo: f.id, g, name: '', shop: '', price: 0, url: '', memo: '', done: false }), after() { wg = ''; wq = ''; }, done: n => `위시 ${n}개를 올렸어요` });
   const photoPick = item => `<label class="drop" style="padding:18px"><input type="file" accept="image/*" id="x-photo"><span id="x-prev">${item.photo ? pic(item.photo, '', 'prev') : '사진 고르기'}</span></label>`;
 
   /* ---- AI로 빈칸 채우기: 이미 적은 내용은 건드리지 않는다 ---- */
@@ -81,7 +88,6 @@ export function createExtras(ctx) {
   const hints = (type, list) => (type === 'places' ? list.map(x => [x.name, x.addr].filter(Boolean).join(' ')) : groups());
   const aiBtn = type => { const n = todo(type).length; return `<button class="line" data-a="aifill" data-t="${type}" ${n ? '' : 'disabled'}>AI로 채우기${n ? ` (${n})` : ''}</button>`; };
   const privacy = `<p class="warn">사진이 ${ai.name}로 전송돼요. 무료 등급은 사진이 구글의 AI 개선에 쓰이거나 사람이 볼 수 있어요.</p>`;
-  const formAi = () => `<button data-a="aiform" id="x-ai">AI로 빈칸 채우기</button><p style="font-size:14px;margin-top:-8px">누르면 이 사진이 ${ai.name}로 전송돼요.</p>`;
   function aiFill(b) {
     const type = b.dataset.t, list = todo(type).slice(0, ctx.max);
     if (!hasKey()) { ctx.settings(); return toast('먼저 Gemini API 키를 넣어 주세요.'); }
@@ -101,22 +107,6 @@ export function createExtras(ctx) {
     const miss = r.list.length - named;
     toast(r.error ? `${list.length}장 중 ${r.list.length}장만 읽었어요. ${r.error.message}` : `${named}장을 채웠어요.${miss ? ` ${miss}장은 ${type === 'places' ? '지역' : '이름'}을 못 찾았어요.` : ' 내용이 맞는지 확인해 주세요.'}`);
   }
-  async function aiForm() {
-    const type = $('#w-n') ? 'wishes' : 'places', btn = $('#x-ai');
-    if (!shot && !cur?.photo) return toast('사진을 먼저 골라 주세요.');
-    if (!hasKey()) return toast('홈의 설정에서 Gemini API 키를 먼저 넣어 주세요.');
-    btn.textContent = '사진을 읽고 있어요';
-    try {
-      const r = await ai.extract(type, [shot ? shot.blob : await drive.imageBlob(cur.photo)], hints(type, [{ name: val(type === 'places' ? 'f-n' : 'w-n'), addr: '' }])); if (r.error) throw r.error;
-      if (!btn.isConnected) return;
-      const F = type === 'wishes' ? { name: 'w-n', shop: 'w-s', price: 'w-p', g: 'w-g', memo: 'w-m' } : { k: 'f-k', name: 'f-n', addr: 'f-a', hours: 'f-h', memo: 'f-m' };
-      const now = type === 'places' ? { rg: tmp.rg, la: tmp.la } : {}; for (const k in F) now[k] = val(F[k]);
-      const o = blanks(type, now, r.list[0] || {}); for (const k in F) if (o[k]) $('#' + F[k]).value = o[k];
-      if (type === 'places') { if (o.rg) tmp.rg = o.rg; if (o.guess) tmp.guess = o.addr; if (o.la) Object.assign(tmp, { la: o.la, ln: o.ln, approx: true }); pick(); }
-      toast(Object.keys(o).length ? '빈칸을 채웠어요. 확인하고 저장해 주세요.' : '사진에서 채울 내용을 찾지 못했어요.');
-    } catch (e) { console.error(e); toast(e.message || '문제가 생겼어요.'); } finally { btn.textContent = 'AI로 빈칸 채우기'; }
-  }
-
   /* ---- 카카오로 실제 위치 찾기 ---- */
   const unsure = p => !p.la || p.approx || p.guess;
   const lost = () => data.places.filter(p => p.name && unsure(p) && p.kx !== 2);
@@ -193,8 +183,8 @@ export function createExtras(ctx) {
     $('#mks').innerHTML = q.map(({ p, x, y }) => `<button class="mk" data-a="mk" data-id="${esc(p.id)}" aria-pressed="${openId === p.id}" aria-label="${esc(p.name || '이름 없음')}" style="left:${Math.max(18, Math.min(W - 18, x))}px;top:${Math.max(42, Math.min(H - 2, y))}px"><span>${(KIND[p.k] || NONE)[0]}</span></button>`).join('');
   }
   function placeForm(p) {
-    if (!ready()) return; cur = p || null; shot = null; tmp = p ? { rg: p.rg, la: p.la, ln: p.ln, approx: p.approx, guess: p.guess ? p.addr : '', kurl: p.kurl } : { rg: KR[rg] ? rg : '', la: 0, ln: 0 }; const v = p || { k: kind };
-    open(`<h2>${p ? '장소 수정' : '장소 추가'}</h2>${photoPick(v)}${formAi()}<label>구분<select id="f-k"><option value="">${NONE.join(' ')}</option>${Object.entries(KIND).map(([k, t]) => `<option value="${k}" ${v.k === k ? 'selected' : ''}>${t.join(' ')}</option>`).join('')}</select></label><label>이름<input id="f-n" value="${esc(v.name)}" placeholder="가게나 숙소 이름"></label><label>주소<input id="f-a" value="${esc(v.addr)}" placeholder="예: 강원 강릉시 사천면"></label><button data-a="kform">카카오에서 위치 찾기</button><div id="k-list" class="klist"></div>
+    if (!ready()) return; cur = p; shot = null; tmp = { rg: p.rg, la: p.la, ln: p.ln, approx: p.approx, guess: p.guess ? p.addr : '', kurl: p.kurl }; const v = p;
+    open(`<h2>장소 수정</h2>${photoPick(v)}<label>구분<select id="f-k"><option value="">${NONE.join(' ')}</option>${Object.entries(KIND).map(([k, t]) => `<option value="${k}" ${v.k === k ? 'selected' : ''}>${t.join(' ')}</option>`).join('')}</select></label><label>이름<input id="f-n" value="${esc(v.name)}" placeholder="가게나 숙소 이름"></label><label>주소<input id="f-a" value="${esc(v.addr)}" placeholder="예: 강원 강릉시 사천면"></label><button data-a="kform">카카오에서 위치 찾기</button><div id="k-list" class="klist"></div>
     <label>지도 링크<input id="f-u" type="url" value="${esc(v.map)}" placeholder="구글·네이버 지도 링크 (선택)"></label><div><b>위치</b><p style="font-size:15px;margin:2px 0 8px" id="f-r"></p><div class="map pick" id="pick"><svg class="kr">${paths('')}</svg><span id="pp"></span></div>${''}<button data-a="pall" style="margin-top:8px">시·도 다시 고르기</button></div>
     <label>영업시간<input id="f-h" value="${esc(v.hours)}" placeholder="예: 매일 10:00~21:00"></label><label>인스타 링크<input id="f-i" type="url" value="${esc(v.insta)}" placeholder="https://www.instagram.com/..."></label><label>메모<textarea id="f-m" rows="2">${esc(v.memo)}</textarea></label>${foot('<button data-a="close">취소</button>', '<button class="red" data-a="psave">저장</button>')}`);
     pick();
@@ -214,11 +204,10 @@ export function createExtras(ctx) {
     return `${banner()}<header class="row sp"><h1>위시</h1><button class="red" data-a="wadd">+ 위시 추가</button></header><div style="margin-top:14px"><input id="wq" type="search" placeholder="상품명, 판매처 검색" aria-label="상품명, 판매처 검색" value="${esc(wq)}"></div><div class="chips" id="chips"><button data-a="wg" data-t="" aria-pressed="${!wg}">전체<small>${data.wishes.length}</small></button>${[...c].map(([t, n]) => `<button data-a="wg" data-t="${esc(t)}" aria-pressed="${wg === t}">${esc(t)}<small>${n}</small></button>`).join('')}</div><div class="row sp info"><span>위시 ${data.wishes.length}개</span>${aiBtn('wishes')}</div><div id="wr">${cards()}</div>`;
   }
   function wishForm(w) {
-    cur = w || null; shot = null; const v = w || { g: wg === '기타' ? '' : wg };
-    open(`<h2>${w ? '위시 정보' : '위시 추가'}</h2>${photoPick(v)}${w && link(w.url) ? `<a class="btn red" style="justify-content:center" href="${esc(link(w.url))}" target="_blank" rel="noopener">판매 페이지 바로가기</a>` : ''}${formAi()}<label>상품명<input id="w-n" value="${esc(v.name)}"></label><div class="f2"><label>판매처<input id="w-s" value="${esc(v.shop)}"></label><label>가격<input id="w-p" inputmode="numeric" value="${esc(v.price || '')}" placeholder="숫자만"></label></div><label>링크<input id="w-u" type="url" value="${esc(v.url)}" placeholder="https://"></label><label>그룹<input id="w-g" value="${esc(v.g)}" placeholder="예: 인테리어" list="w-gl"><datalist id="w-gl">${groups().map(g => `<option>${esc(g)}</option>`).join('')}</datalist></label><label>메모<textarea id="w-m" rows="2">${esc(v.memo)}</textarea></label><div class="row sp">${w ? '<button class="line" data-a="wdel">삭제</button>' : '<span></span>'}<div class="row"><button data-a="close">닫기</button><button class="red" data-a="wsave">저장</button></div></div>`);
+    cur = w; shot = null; const v = w;
+    open(`<h2>위시 수정</h2>${photoPick(v)}${link(w.url) ? `<a class="btn red" style="justify-content:center" href="${esc(link(w.url))}" target="_blank" rel="noopener">판매 페이지 바로가기</a>` : ''}<label>상품명<input id="w-n" value="${esc(v.name)}"></label><div class="f2"><label>판매처<input id="w-s" value="${esc(v.shop)}"></label><label>가격<input id="w-p" inputmode="numeric" value="${esc(v.price || '')}" placeholder="숫자만"></label></div><label>링크<input id="w-u" type="url" value="${esc(v.url)}" placeholder="https://"></label><label>그룹<input id="w-g" value="${esc(v.g)}" placeholder="예: 인테리어" list="w-gl"><datalist id="w-gl">${groups().map(g => `<option>${esc(g)}</option>`).join('')}</datalist></label><label>메모<textarea id="w-m" rows="2">${esc(v.memo)}</textarea></label><div class="row sp"><button class="line" data-a="wdel">삭제</button><div class="row"><button data-a="close">닫기</button><button class="red" data-a="wsave">저장</button></div></div>`);
   }
   const place = id => data.places.find(p => p.id === id), online = () => drive.connected() || (toast('드라이브 연결이 끝났어요. 닫고 다시 연결해 주세요.'), false);
-  const noPhoto = () => { const no = !cur && !shot; if (no) { toast('사진을 골라 주세요.'); $('#x-photo').scrollIntoView({ block: 'center' }); } return no; };
   // 링크 칸: 비었거나 올바른 주소면 통과
   const badLink = (...ids) => { const id = ids.find(i => val(i) && !link(val(i))); if (id) { toast('링크 주소를 확인해 주세요.'); $('#' + id).focus(); } return !!id; };
 
@@ -226,20 +215,20 @@ export function createExtras(ctx) {
     kfind() { if (ready()) { const list = lost(); work(async () => { const r = await locate(list); close(); draw(); toast(locMsg(list.length, r)); }); } },
     kform() { work(kakaoForm); },
     kpick(b) { const x = found[b.dataset.i]; $('#f-n').value = x.name; $('#f-a').value = x.addr; if (x.k) $('#f-k').value = x.k; tmp = { rg: regionOf(x.addr), la: x.la, ln: x.ln, approx: false, kurl: x.url }; $('#k-list').innerHTML = ''; pick(); toast('주소와 핀을 넣었어요. 저장을 눌러 주세요.'); },
-    aifill: aiFill, aigo(b) { const t = b.dataset.t; work(() => aiGo(t)); }, aiform() { work(aiForm); },
+    ugroup(b) { $('#u-g').value = b.dataset.t; },
+    aifill: aiFill, aigo(b) { const t = b.dataset.t; work(() => aiGo(t)); },
     kind(b) { kind = b.dataset.t; draw(); }, rg(b) { rg = b.dataset.t; draw(); }, prov(b) { rg = rg === b.dataset.t ? '' : b.dataset.t; draw(); },
     place(b) { openId = openId === b.dataset.id ? '' : b.dataset.id; draw(); },
     mk(b) { openId = b.dataset.id; draw(); document.getElementById('pl-' + openId).scrollIntoView({ behavior: matchMedia('(prefers-reduced-motion:reduce)').matches ? 'auto' : 'smooth', block: 'start' }); },
-    padd() { placeForm(); }, pedit(b) { placeForm(place(b.dataset.id)); }, pdel(b) { remove('places', place(b.dataset.id)); },
+    padd() { ctx.openUpload(placeJob); }, pedit(b) { placeForm(place(b.dataset.id)); }, pdel(b) { remove('places', place(b.dataset.id)); },
     pall() { tmp = { rg: '', la: 0, ln: 0 }; pick(); },
     psave() {
-      if (noPhoto()) return;
       if (badLink('f-u', 'f-i')) return;
       if (!online()) return;
-      const item = { ...(cur || { id: crypto.randomUUID(), at: new Date().toISOString() }), k: val('f-k'), name: val('f-n'), addr: val('f-a'), rg: tmp.rg || regionOf(val('f-a')), la: +(tmp.la || 0).toFixed(5), ln: +(tmp.ln || 0).toFixed(5), approx: !!tmp.approx, guess: !!tmp.guess && tmp.guess === val('f-a'), kurl: tmp.kurl || '', kx: cur && cur.name !== val('f-n') ? 0 : cur?.kx || 0, map: link(val('f-u')), insta: link(val('f-i')), hours: val('f-h'), memo: val('f-m') };
-      const isNew = !cur; work(async () => { const ok = await save('places', item, isNew); if (ok) { openId = item.id; if (kind && kind !== item.k) kind = ''; if (rg) rg = area(item); } draw(); toast(ok ? '저장했어요' : '이미 삭제된 장소예요'); });
+      const item = { ...cur, k: val('f-k'), name: val('f-n'), addr: val('f-a'), rg: tmp.rg || regionOf(val('f-a')), la: +(tmp.la || 0).toFixed(5), ln: +(tmp.ln || 0).toFixed(5), approx: !!tmp.approx, guess: !!tmp.guess && tmp.guess === val('f-a'), kurl: tmp.kurl || '', kx: cur.name !== val('f-n') ? 0 : cur.kx || 0, map: link(val('f-u')), insta: link(val('f-i')), hours: val('f-h'), memo: val('f-m') };
+      work(async () => { const ok = await save('places', item); if (ok) { openId = item.id; if (kind && kind !== item.k) kind = ''; if (rg) rg = area(item); } draw(); toast(ok ? '저장했어요' : '이미 삭제된 장소예요'); });
     },
-    wg(b) { wg = b.dataset.t; draw(); }, wopen(b) { wishForm(data.wishes.find(w => w.id === b.dataset.id)); }, wadd() { if (ready()) wishForm(); }, wdel() { remove('wishes', cur); },
+    wg(b) { wg = b.dataset.t; draw(); }, wopen(b) { wishForm(data.wishes.find(w => w.id === b.dataset.id)); }, wadd() { ctx.openUpload(wishJob); }, wdel() { remove('wishes', cur); },
     buy(b) {
       if (!ready()) return; const id = b.dataset.id, done = !data.wishes.find(w => w.id === id).done;
       const set = d => { const w = d.wishes.find(x => x.id === id); if (w) w.done = done; };
@@ -247,10 +236,9 @@ export function createExtras(ctx) {
       work(async () => { try { data = await drive.changeLists(set); keep(); } catch (e) { data = before; throw e; } draw(); });
     },
     wsave() {
-      if (noPhoto()) return;
       if (badLink('w-u') || !online()) return;
-      const item = { ...(cur || { id: crypto.randomUUID(), at: new Date().toISOString(), done: false }), name: val('w-n'), shop: val('w-s'), price: +val('w-p').replace(/\D/g, '') || 0, url: link(val('w-u')), g: val('w-g'), memo: val('w-m') };
-      const isNew = !cur; work(async () => { const ok = await save('wishes', item, isNew); draw(); toast(ok ? '저장했어요' : '이미 삭제된 위시예요'); });
+      const item = { ...cur, name: val('w-n'), shop: val('w-s'), price: +val('w-p').replace(/\D/g, '') || 0, url: link(val('w-u')), g: val('w-g'), memo: val('w-m') };
+      work(async () => { const ok = await save('wishes', item); draw(); toast(ok ? '저장했어요' : '이미 삭제된 위시예요'); });
     },
   };
   document.addEventListener('keydown', e => { if ((e.key === 'Enter' || e.key === ' ') && e.target.matches?.('#map path')) { e.preventDefault(); actions.prov(e.target); } });
