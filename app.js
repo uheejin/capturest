@@ -204,7 +204,7 @@ const detail = p => { cur = p; open(`${img(p, 'hero')}<label>태그<input id="d-
 const ask = (n, fn) => { yes = fn; open(`<h2>사진 ${plural(n)}장을 삭제할까요?</h2><p>구글드라이브의 파일까지 완전히 삭제되고, 휴지통에도 남지 않아요.</p>${foot(cancel, '<button class="red" data-a="yes">삭제</button>')}`); };
 const upload = () => openUpload(pinJob);
 const settings = () => open(`<h2>설정</h2><p>구글드라이브 ${drive.connected() ? '연결됨' : '연결 끊김'}${store.get('email') ? ' · ' + esc(store.get('email')) : ''}</p><div class="row">${drive.connected() ? '<button data-a="logout">이 기기에서 연결 해제</button>' : '<button class="dark" data-a="login">다시 연결</button>'}</div>
-  <button data-a="dups" ${pins.length || extras.photos().length ? '' : 'disabled'}>중복 사진 찾기</button>
+  <button data-a="dups" ${pins.length ? '' : 'disabled'}>중복 핀 찾기</button>
   <label>Gemini API 키<input id="s-key" type="password" autocomplete="off" value="${esc(store.get('aiKey') || '')}" placeholder="AI 태그 정리를 쓸 때만 필요해요"></label><button data-a="models">모델 불러오기</button>
   <label id="s-ml" ${store.get('aiModel') ? '' : 'hidden'}>AI 모델<select id="s-model">${store.get('aiModel') ? `<option>${esc(store.get('aiModel'))}</option>` : ''}</select></label>
   <p style="font-size:15px">키는 이 기기에만 저장돼요. 결제를 연결하지 않은 프로젝트의 키를 쓰면 요금이 나오지 않아요.</p>
@@ -228,14 +228,13 @@ async function aiRun() {
 
 /* ---- 중복 사진 찾기 ---- */
 let dups = [];
-const DUP = { pins: '홈', places: '맛집', wishes: '위시' };
 async function dupRun() {
-  const items = [...pins.map(p => ({ id: p.id, photo: p.id, group: 'pins', at: p.at, label: p.tags.map(t => '#' + t).join(' ') || U, info: p.tags.length + (p.memo ? 1 : 0) })), ...extras.photos()];
+  const items = pins.map(p => ({ id: p.id, photo: p.id, at: p.at, label: p.tags.map(t => '#' + t).join(' ') || U, info: p.tags.length + (p.memo ? 1 : 0) }));
   progress('사진을 비교하고 있어요', 0, items.length);
   const r = await findDuplicates(items, n => progress('', n, items.length)), miss = r.bad ? `<p class="warn">${plural(r.bad)}장은 불러오지 못해 비교하지 못했어요.</p>` : '';
   dups = r.groups.map(g => g.map((x, i) => ({ ...x, on: i > 0 && x.same })));
-  if (!dups.length) return open(`<h2>중복 사진이 없어요</h2><p>${plural(items.length - r.bad)}장을 비교했어요.</p>${miss}${foot('<button class="red" data-a="close">확인</button>')}`);
-  open(`<h2>겹치는 사진 ${plural(dups.length)}묶음</h2><p>체크된 사진을 지워요. 눌러서 바꿀 수 있어요.</p>${miss}${dups.map((g, i) => `<div><b>${DUP[g[0].group]} · ${g.slice(1).every(x => x.same) ? '같은 사진' : '비슷한 사진, 확인 필요'}</b><div class="dup">${g.map((x, j) => `<button data-a="dup" data-i="${i}" data-j="${j}" aria-pressed="${x.on}">${pic(x.photo, x.label)}<i>${check}</i><small>${esc(x.label)}</small></button>`).join('')}</div></div>`).join('')}${foot(cancel, '<button class="red" data-a="dupdel" id="dup-go"></button>')}`);
+  if (!dups.length) return open(`<h2>중복된 핀이 없어요</h2><p>핀 ${plural(items.length - r.bad)}개를 비교했어요.</p>${miss}${foot('<button class="red" data-a="close">확인</button>')}`);
+  open(`<h2>겹치는 핀 ${plural(dups.length)}묶음</h2><p>체크된 사진을 지워요. 눌러서 바꿀 수 있어요.</p>${miss}${dups.map((g, i) => `<div><b>${g.slice(1).every(x => x.same) ? '같은 사진' : '비슷한 사진, 확인 필요'}</b><div class="dup">${g.map((x, j) => `<button data-a="dup" data-i="${i}" data-j="${j}" aria-pressed="${x.on}">${pic(x.photo, x.label)}<i>${check}</i><small>${esc(x.label)}</small></button>`).join('')}</div></div>`).join('')}${foot(cancel, '<button class="red" data-a="dupdel" id="dup-go"></button>')}`);
   dupCount();
 }
 const dupCount = () => { const n = dups.flat().filter(x => x.on).length, b = $('#dup-go'); b.textContent = `${plural(n)}장 삭제`; b.dataset.off = n ? '' : '1'; };
@@ -248,8 +247,8 @@ const A = {
   dups() { if (ready()) work(dupRun); },
   dup(b) { const g = dups[b.dataset.i], x = g[b.dataset.j]; if (!x.on && g.filter(y => !y.on).length === 1) return toast('묶음마다 한 장은 남겨 주세요.'); x.on = !x.on; b.setAttribute('aria-pressed', x.on); dupCount(); },
   dupdel() {
-    const del = dups.flat().filter(x => x.on), of = g => del.filter(x => x.group === g).map(x => x.id); if (!del.length) return toast('지울 사진을 골라 주세요.');
-    ask(del.length, async () => { const home = of('pins'); for (const g of ['places', 'wishes']) if (of(g).length) extras.removeMany(g, of(g)); if (home.length) await removePins(home); else D.close(); });
+    const del = dups.flat().filter(x => x.on).map(x => x.id); if (!del.length) return toast('지울 사진을 골라 주세요.');
+    ask(del.length, () => removePins(del));
   },
   food() { view = 'food'; sel = null; draw(1); }, wish() { view = 'wish'; sel = null; draw(1); },
   home() { view = 'home'; sel = null; draw(1); }, saved() { view = 'saved'; board = null; sel = null; draw(1); },

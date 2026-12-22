@@ -303,11 +303,5 @@ export function createExtras(ctx) {
     }
   });
   addEventListener('resize', pins);
-  const photos = () => [...data.places.filter(p => p.photo).map(p => ({ id: p.id, photo: p.photo, group: 'places', at: p.at || '', label: p.name || '이름 없음', info: ['name', 'addr', 'hours', 'memo', 'insta', 'map', 'la', 'k'].filter(k => p[k]).length })),
-    ...data.wishes.filter(w => w.photo).map(w => ({ id: w.id, photo: w.photo, group: 'wishes', at: w.at || '', label: w.name || '이름 없음', info: ['name', 'shop', 'price', 'url', 'memo', 'g', 'done'].filter(k => w[k]).length }))];
-  function removeMany(list, idList) {
-    const gone = new Set(idList), pics = data[list].filter(x => gone.has(x.id) && x.photo).map(x => x.photo);
-    commit({ before: async () => { const bad = (await pool(pics, 4, drive.removeImage)).find(r => r.err); if (bad) throw bad.err; }, fn: d => { d[list] = d[list].filter(x => !gone.has(x.id)); }, after: () => pics.forEach(drive.uncacheImage) }, `${gone.size}장을 삭제했어요`);
-  }
-  return { photos, removeMany, views: { food, wish }, actions, pins, isEmpty: () => !data.places.length && !data.wishes.length, async load() { const d = await drive.loadLists(); if (saving) return; unsaved.forEach(t => t.fn(d)); data = d; keep(); } };
+  return { views: { food, wish }, actions, pins, isEmpty: () => !data.places.length && !data.wishes.length, async load() { const d = await drive.loadLists(); if (saving) return; unsaved.forEach(t => t.fn(d)); data = d; keep(); } };
 }

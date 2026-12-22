@@ -18,7 +18,7 @@ function compare(a, b) {
   for (let i = 1; i < a.length; i++) { const d = Math.abs(a[i] - b[i]); sum += d; if (d > max) max = d; if (max > 40 || sum > 3 * N * N) return 0; }
   return sum <= 1.2 * N * N && max <= 14 ? 2 : 1;
 }
-// items: [{ photo, group, at, info }]. 같은 group 안에서만 비교해 묶음 배열을 돌려준다. 첫 항목이 남길 사진
+// items: [{ photo, at, info }]. 겹치는 사진끼리 묶은 배열을 돌려준다. 묶음의 첫 항목이 남길 사진
 export async function findDuplicates(items, onProgress) {
   const sigs = await drive.loadSigs(); let n = 0, fresh = 0;
   const bad = (await pool(items, 5, async x => {
@@ -26,16 +26,13 @@ export async function findDuplicates(items, onProgress) {
     if (++n % 5 === 0 || n === items.length) onProgress(n);
   })).filter(r => r.err).length;
   const live = new Set(items.map(x => x.photo)); for (const k in sigs) if (!live.has(k)) delete sigs[k]; await drive.saveSigs(sigs);
-  const out = [];
-  for (const group of new Set(items.map(x => x.group))) {
-    // 정보가 많은 것, 그다음 먼저 올린 것을 남길 사진으로
-    const list = items.filter(x => x.group === group && sigs[x.photo]).sort((a, b) => b.info - a.info || (a.at < b.at ? -1 : 1)), used = new Set();
-    for (const [i, a] of list.entries()) {
-      if (used.has(a)) continue; const same = [];
-      for (let j = i + 1; j < list.length; j++) { const b = list[j]; if (used.has(b)) continue; const c = compare(sigs[a.photo], sigs[b.photo]); if (c) { used.add(b); same.push({ ...b, same: c === 2 }); } }
-      if (same.length) out.push([a, ...same]);
-      if (i % 50 === 0) await new Promise(r => setTimeout(r));
-    }
+  // 정보가 많은 것, 그다음 먼저 올린 것을 남길 사진으로
+  const out = [], list = items.filter(x => sigs[x.photo]).sort((a, b) => b.info - a.info || (a.at < b.at ? -1 : 1)), used = new Set();
+  for (const [i, a] of list.entries()) {
+    if (used.has(a)) continue; const same = [];
+    for (let j = i + 1; j < list.length; j++) { const b = list[j]; if (used.has(b)) continue; const c = compare(sigs[a.photo], sigs[b.photo]); if (c) { used.add(b); same.push({ ...b, same: c === 2 }); } }
+    if (same.length) out.push([a, ...same]);
+    if (i % 50 === 0) await new Promise(r => setTimeout(r));
   }
   return { groups: out, bad };
 }
