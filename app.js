@@ -144,18 +144,18 @@ async function removePins(idList) {
   const bad = r.find(x => x.err); toast(bad ? `${gone.size}장을 삭제했고 ${idList.length - gone.size}장은 남았어요. ${bad.err.message}` : `사진 ${gone.size}장을 삭제했어요`);
 }
 // 원본은 첫 축소 뒤 바로 놓아준다. 휴대폰에서 큰 사진 여러 장이 메모리에 쌓이면 앱이 멈춘다
-async function shrink(f) {
+async function shrink(f, [maxW, maxB] = [MAX_WIDTH, MAX_BYTES]) {
   const u = URL.createObjectURL(f), im = new Image(); let c, t;
   try {
     await new Promise((ok, no) => { t = setTimeout(() => no(new Error('사진을 여는 데 너무 오래 걸려요.')), 30000); im.onload = ok; im.onerror = () => no(new Error('열 수 없는 사진이에요.')); im.src = u; });
     const paint = (from, w, h) => { const x = document.createElement('canvas'); x.width = w; x.height = h; const g = x.getContext('2d'); if (!g) throw new Error('휴대폰 메모리가 부족해요.'); g.imageSmoothingQuality = 'high'; g.fillStyle = '#fff'; g.fillRect(0, 0, w, h); g.drawImage(from, 0, 0, w, h); return x; };
-    const r = im.naturalHeight / im.naturalWidth; let w = Math.min(MAX_WIDTH, im.naturalWidth);
+    const r = im.naturalHeight / im.naturalWidth; let w = Math.min(maxW, im.naturalWidth);
     c = paint(im, w, Math.max(1, Math.round(w * r))); im.onload = im.onerror = null; im.removeAttribute('src');
     for (; w >= 80; w = Math.round(w * .8)) {
       if (w < c.width) { const s = paint(c, w, Math.max(1, Math.round(w * r))); c.width = c.height = 0; c = s; }
       for (let k = .86; k > .45; k -= .1) {
         const b = await new Promise(o => c.toBlob(o, 'image/jpeg', k)); if (!b) throw new Error('휴대폰 메모리가 부족해요.');
-        if (b.size <= MAX_BYTES) return { blob: b, w: c.width, h: c.height, name: (f.name || '사진').replace(/\.[^.]*$/, '') + '.jpg' };
+        if (b.size <= maxB) return { blob: b, w: c.width, h: c.height, name: (f.name || '사진').replace(/\.[^.]*$/, '') + '.jpg' };
       }
     }
     throw new Error('사진을 줄이지 못했어요.');
@@ -270,7 +270,7 @@ document.addEventListener('change', async e => {
   const l = [...e.target.files], pick = l.slice(0, MAX_FILES), go = $('#u-go'), th = $('#u-th'), mine = files = [], why = new Set(); let bad = 0; go.disabled = true; th.innerHTML = '';
   for (const f of pick) {
     go.textContent = `준비 중 ${mine.length + bad + 1} / ${pick.length}`;
-    try { const o = await shrink(f); if (files !== mine) return; mine.push(o); const i = new Image(); i.src = URL.createObjectURL(o.blob); i.onload = () => URL.revokeObjectURL(i.src); i.alt = ''; th.append(i); } catch (x) { console.error(x); bad++; why.add(x.message); }
+    try { const o = await shrink(f, job.size); if (files !== mine) return; mine.push(o); const i = new Image(); i.src = URL.createObjectURL(o.blob); i.onload = () => URL.revokeObjectURL(i.src); i.alt = ''; th.append(i); } catch (x) { console.error(x); bad++; why.add(x.message); }
     await new Promise(r => setTimeout(r)); // 화면을 그리고 메모리를 비울 틈
   }
   if (files !== mine) return; go.textContent = mine.length ? `${mine.length}장 올리기` : '올리기'; go.disabled = !mine.length;

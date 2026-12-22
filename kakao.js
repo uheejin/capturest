@@ -20,24 +20,39 @@ export async function searchPlaces(query, key = kakaoKey()) {
 }
 const flat = s => String(s || '').toLowerCase().replace(/\([^)]*\)/g, '').replace(/[^\p{L}\p{N}]/gu, '');
 const core = s => flat(s).replace(/카페|커피|cafe|coffee|본점/g, '') || flat(s);
-// 이름이 얼마나 맞는지: 3 같음, 2 "카페" 같은 말을 빼면 같음, 1 한쪽이 다른 쪽을 포함, 0 다름
+// 한글을 자모로 풀어 몇 획이나 다른지 센다 (흐린 글씨를 잘못 읽은 경우: 퀸 ↔ 퀀)
+const jamo = s => [...flat(s)].flatMap(c => { const n = c.charCodeAt(0) - 0xac00; return n < 0 || n > 11171 ? [c] : [1000 + (n / 588 | 0), 2000 + (n % 588 / 28 | 0), ...(n % 28 ? [3000 + n % 28] : [])]; });
+function gap(a, b) {
+  a = jamo(a); b = jamo(b); let row = b.map((_, j) => j + 1); row.unshift(0);
+  for (let i = 1; i <= a.length; i++) { const next = [i]; for (let j = 1; j <= b.length; j++) next[j] = Math.min(next[j - 1] + 1, row[j] + 1, row[j - 1] + (a[i - 1] === b[j - 1] ? 0 : 1)); row = next; }
+  return row[b.length] / Math.max(a.length, b.length, 1);
+}
+// 흐릴 때 헷갈리는 모음을 하나씩 바꾼 이름들. 복잡한 모음부터
+const MIX = { 16: [14, 11, 15], 14: [16], 10: [11, 15], 11: [10, 15], 15: [11, 10], 5: [1], 1: [5], 4: [0], 0: [4], 8: [13], 13: [8] };
+function misread(name) {
+  const c = [...name], out = [];
+  c.forEach((ch, i) => { const n = ch.charCodeAt(0) - 0xac00; if (n < 0 || n > 11171) return; const v = n % 588 / 28 | 0; (MIX[v] || []).forEach((w, k) => out.push([(v >= 10 && v <= 16 && v !== 13 && v !== 12 ? 0 : 10) + k, c.with ? c.with(i, String.fromCharCode(ch.charCodeAt(0) + (w - v) * 28)).join('') : [...c.slice(0, i), String.fromCharCode(ch.charCodeAt(0) + (w - v) * 28), ...c.slice(i + 1)].join('')])); });
+  const v = out.sort((a, b) => a[0] - b[0]).map(x => x[1]).slice(0, 6); if (c.length >= 5) v.splice(3, 0, c.slice(0, -2).join('')); return v;
+}
+// 이름이 얼마나 맞는지: 3 같음, 2 "카페" 같은 말을 빼면 같음, 1.5 한두 획만 다름, 1 한쪽이 다른 쪽을 포함, 0 다름
 function match(a, b) {
   if (!flat(a) || !flat(b)) return 0; if (flat(a) === flat(b)) return 3;
-  a = core(a); b = core(b); return a === b ? 2 : Math.min(a.length, b.length) >= 2 && (a.includes(b) || b.includes(a)) ? 1 : 0;
+  a = core(a); b = core(b); if (a === b) return 2; if (Math.min(a.length, b.length) >= 3 && gap(a, b) <= .2) return 1.5;
+  return Math.min(a.length, b.length) >= 2 && (a.includes(b) || b.includes(a)) ? 1 : 0;
 }
-// 검색어를 바꿔 가며 가장 잘 맞는 곳을 찾는다. 이름이 맞는 곳이 없으면 검색 첫 결과라도 쓴다
-export async function findPlace(p, regionOf) {
+// 검색어를 바꿔 가며 찾아 잘 맞는 순서로 돌려준다. typo: 이름을 한두 획 잘못 읽은 것으로 보이는 곳
+export async function findPlaces(p, regionOf) {
   const names = [...new Set([p.name, ...(p.q || [])].map(s => String(s || '').trim()).filter(Boolean))], area = p.addr ? p.addr.split(/\s+/).slice(0, 2).join(' ') : p.rg || '';
-  const queries = [...new Set([area && `${area} ${p.name}`, ...names])].filter(Boolean).slice(0, 6);
+  const base = [...new Set([area && p.name && `${area} ${p.name}`, ...names])].filter(Boolean).slice(0, 6), queries = [...new Set([...base, ...misread(p.name || '')])];
   const fits = x => !p.rg || p.guess || regionOf(x.addr) === p.rg; // 사진에 적힌 시·도와 다른 곳은 넣지 않는다
-  let best = null, top = 0, any = null;
-  for (const query of queries) {
+  const got = new Map(), rest = [];
+  for (const [i, query] of queries.entries()) {
+    const top = Math.max(0, ...[...got.values()].map(x => x.score)); if (top >= 14 || (i >= base.length && top >= 6)) break;
     for (const x of (await searchPlaces(query)).filter(fits)) {
-      const m = Math.max(...names.map(n => match(x.name, n))); if (x.k) any ||= x;
-      const score = m && (x.k || m === 3) ? m * 4 + (x.k ? 2 : 0) + (p.rg && regionOf(x.addr) === p.rg ? 1 : 0) : 0;
-      if (score > top) { best = x; top = score; }
+      const key = x.name + x.addr, m = Math.max(...names.map(n => match(x.name, n))); if (got.has(key)) continue;
+      if (m && (x.k || m === 3)) got.set(key, { ...x, typo: m === 1.5, score: m * 4 + (x.k ? 2 : 0) + (p.rg && regionOf(x.addr) === p.rg ? 1 : 0) });
+      else if (x.k && i < base.length && !rest.some(y => y.name + y.addr === key)) rest.push(x); // 이름은 안 맞지만 원래 검색어로 나온 곳
     }
-    if (top >= 14) break; // 이름이 같은 식당·카페·숙소를 찾으면 더 찾지 않는다
   }
-  return best || any;
+  return [...[...got.values()].sort((a, b) => b.score - a.score), ...rest];
 }
