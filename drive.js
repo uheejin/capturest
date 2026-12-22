@@ -178,4 +178,7 @@ export async function imageBlob(id) {
   const hit = await (await openCache())?.match(cacheKey(id)); if (hit) return hit.blob();
   const b = await (await req(`${API}/${id}?alt=media`)).blob(); cacheImage(id, b); return b;
 }
+// 중복 찾기용 사진 요약값(다시 계산하지 않으려고 기기에 보관)
+export async function loadSigs() { const r = await (await openCache())?.match(cacheKey('_sigs')); return r ? r.json().catch(() => ({})) : {}; }
+export async function saveSigs(o) { await (await openCache())?.put(cacheKey('_sigs'), new Response(JSON.stringify(o))).catch(() => {}); }
 export async function clearCache() { if ('caches' in self) await caches.delete('cr-img'); }

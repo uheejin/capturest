@@ -1,5 +1,5 @@
 // 앱 화면 파일만 보관한다. 인터넷이 되면 항상 새 파일을 먼저 쓴다.
-const C = 'cr-app', F = ['./', 'style.css', 'app.js', 'drive.js', 'ai.js', 'util.js', 'extras.js', 'kakao.js', 'kr.js', 'config.js', 'manifest.webmanifest', 'icon-180.png', 'icon-192.png'];
+const C = 'cr-app', F = ['./', 'style.css', 'app.js', 'drive.js', 'ai.js', 'util.js', 'extras.js', 'dup.js', 'kakao.js', 'kr.js', 'config.js', 'manifest.webmanifest', 'icon-180.png', 'icon-192.png'];
 self.addEventListener('install', e => { self.skipWaiting(); e.waitUntil(caches.open(C).then(c => c.addAll(F.map(f => new Request(f, { cache: 'reload' }))))); });
 self.addEventListener('activate', e => e.waitUntil(self.clients.claim()));
 self.addEventListener('fetch', e => {

@@ -26,5 +26,5 @@ developers.kakao.com에서 앱을 만들고 [카카오맵] > [사용 설정]을 
 맛집과 위시는 그 안의 `맛집·위시` 폴더에 `lists.json`과 사진으로 저장됩니다. 핀 위치와 영업시간은 직접 입력합니다(자동 조회는 구글 결제 등록이 필요). 시·도 경계는 통계청 2018년 자료라 군위군이 경북으로 그려집니다.
 
 ## 파일
-`app.js` 화면 · `extras.js` 맛집·위시 · `kakao.js` 장소 검색 · `kr.js` 지도 경계 · `drive.js` 드라이브 · `ai.js` AI(교체 가능) · `config.js` 설정 · `test/e2e.cjs` 시험(Playwright 필요)
+`app.js` 화면 · `extras.js` 맛집·위시 · `dup.js` 중복 사진 찾기 · `kakao.js` 장소 검색 · `kr.js` 지도 경계 · `drive.js` 드라이브 · `ai.js` AI(교체 가능) · `config.js` 설정 · `test/e2e.cjs` 시험(Playwright 필요)
 자동 업로드를 붙일 때는 `drive.js`의 `newIds`, `uploadImage`, `change`를 그대로 쓰면 됩니다.
