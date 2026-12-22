@@ -45,15 +45,21 @@ function masonry(list, empty = '아직 핀이 없어요.') {
   return `<div class="grid">${c.map(o => `<div class="col">${o.x.map(card).join('')}</div>`).join('')}</div>${list.length > shown ? '<div id="more"></div>' : ''}`;
 }
 const banner = () => (notice || !drive.connected() ? `<div class="msg"><span>${esc(notice || '사진을 올리거나 고치려면 드라이브에 연결하세요.')}</span><button data-a="${drive.connected() ? 'reload' : 'login'}">${drive.connected() ? '다시 시도' : '연결'}</button></div>` : '');
+const setBtn = `<button class="row" data-a="settings">${gear}설정</button>`;
+// 홈 맨 위: 설정은 항상, 연결 버튼은 연결이 끊겼을 때만 설정 오른쪽에 나온다
+function util() {
+  const on = drive.connected();
+  return `${on && notice ? banner() : ''}<div class="row util">${on ? '' : `<span>${esc(notice || '드라이브 연결이 끝났어요')}</span>`}${setBtn}<button class="dark" data-a="login" ${on ? 'hidden' : ''}>구글 연결</button></div>`;
+}
 function start() {
   return `<div class="start"><img src="icon-192.png" alt=""><h1>캡처레스트</h1>${CLIENT_ID
-    ? `<p>${esc(notice || '사진과 태그는 내 구글드라이브에만 저장돼요. 이 앱은 자기가 올린 파일만 볼 수 있어요.')}</p><button class="red" data-a="login">구글드라이브 연결</button>`
+    ? `<p>${esc(notice || '사진과 태그는 내 구글드라이브에만 저장돼요. 이 앱은 자기가 올린 파일만 볼 수 있어요.')}</p><div class="row wrap" style="justify-content:center">${setBtn}<button class="red" data-a="login">구글드라이브 연결</button></div>`
     : '<p>아직 구글 연결 설정이 안 됐어요. config.js에 클라이언트 ID를 넣어 주세요.</p>'}</div>`;
 }
 function home() {
   const u = unsorted().length, all = !filter.size, list = pins.filter(p => all || [...filter].some(t => has(p, t)));
   const chip = (t, l, n, on) => `<button data-a="chip" data-t="${esc(t)}" aria-pressed="${on}">${esc(l)}<small>${plural(n)}</small></button>`;
-  return `${banner()}<header class="row sp"><h1>캡처레스트</h1><button class="red" data-a="upload">+ 핀 올리기</button></header>
+  return `${util()}<header class="row sp"><h1>캡처레스트</h1><button class="red" data-a="upload">+ 핀 올리기</button></header>
   <div class="chips" id="chips">${chip('', '전체', pins.length, all)}${counts().map(([t, n]) => chip(t, '#' + t, n, filter.has(t))).join('')}${u ? chip(U, U, u, filter.has(U)) : ''}</div>
   <div class="row sp info"><span>핀 ${plural(list.length)}개</span><button class="line" data-a="aipick" ${u ? '' : 'disabled'}>AI 태그 정리${u ? ` (${plural(u)})` : ''}</button></div>${masonry(list, '첫 핀을 올려 보세요.')}`;
 }
@@ -66,7 +72,7 @@ function boardsHtml() {
   const f = s ? pins.filter(p => (p.tags.join(' ') + ' ' + p.memo).toLowerCase().includes(s)) : [];
   return `${c.length ? `<div class="boards">${c.map(([t, n]) => { const x = pins.filter(p => has(p, t)); return `<button class="board" data-a="board" data-t="${esc(t)}"><span class="col3">${[0, 1, 2].map(i => (x[i] ? img(x[i]) : '<span></span>')).join('')}</span><b>${esc(t)}</b><small>핀 ${plural(n)}개</small></button>`; }).join('')}</div>` : ''}${f.length ? `<h2 style="margin:28px 0 12px">핀 ${plural(f.length)}개</h2>${masonry(f)}` : ''}${!c.length && !f.length ? `<p class="empty">${s ? '찾는 보드나 핀이 없어요.' : '핀에 태그를 달면 보드가 생겨요.'}</p>` : ''}`;
 }
-const saved = () => `${banner()}<header class="row sp"><h1>저장됨</h1><button class="row" data-a="settings">${gear}설정</button></header>
+const saved = () => `${banner()}<header class="row sp"><h1>저장됨</h1></header>
   <div style="margin:14px 0 10px"><input id="q" type="search" placeholder="보드, 핀 검색" aria-label="보드, 핀 검색" value="${esc(q)}"></div>
   <div class="row"><button data-a="sort" data-t="count" aria-pressed="${sort === 'count'}">많은 순</button><button data-a="sort" data-t="name" aria-pressed="${sort === 'name'}">이름순</button></div><div id="res">${boardsHtml()}</div>`;
 const inBoard = () => pins.filter(p => has(p, board));
