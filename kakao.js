@@ -46,12 +46,12 @@ export async function findPlaces(p, regionOf) {
   const base = [...new Set([area && p.name && `${area} ${p.name}`, ...names])].filter(Boolean).slice(0, 9), queries = [...new Set([...base, ...misread(p.name || '')])];
   const fits = x => !p.rg || p.guess || regionOf(x.addr) === p.rg; // 사진에 적힌 시·도와 다른 곳은 넣지 않는다
   const got = new Map(), rest = [];
-  for (const [i, query] of queries.entries()) {
-    const top = Math.max(0, ...[...got.values()].map(x => x.score)); if (top >= 14 || (i >= base.length && top >= 6)) break;
-    for (const x of (await searchPlaces(query)).filter(fits)) {
+  for (const group of [base.slice(0, 3), base.slice(3), queries.slice(base.length, base.length + 4), queries.slice(base.length + 4)]) {
+    const top = Math.max(0, ...[...got.values()].map(x => x.score)), extra = !base.includes(group[0]); if (!group.length || top >= 14 || (extra && top >= 6)) continue;
+    for (const x of (await Promise.all(group.map(q => searchPlaces(q)))).flat().filter(fits)) {
       const key = x.name + x.addr, m = Math.max(...names.map(n => match(x.name, n))); if (got.has(key)) continue;
       if (m && (x.k || m === 3)) got.set(key, { ...x, typo: m >= 1.5 && match(x.name, p.name) < 2, score: m * 4 + (x.k ? 2 : 0) + (p.rg && regionOf(x.addr) === p.rg ? 1 : 0) });
-      else if (x.k && i < base.length && !rest.some(y => y.name + y.addr === key)) rest.push(x); // 이름은 안 맞지만 원래 검색어로 나온 곳
+      else if (x.k && !extra && !rest.some(y => y.name + y.addr === key)) rest.push(x); // 이름은 안 맞지만 원래 검색어로 나온 곳
     }
   }
   return [...[...got.values()].sort((a, b) => b.score - a.score), ...rest];

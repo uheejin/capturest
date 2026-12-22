@@ -137,14 +137,21 @@ export const loadLists = async () => (await findSub() && await findLists() ? rea
 let listChain = Promise.resolve();
 const inLine = fn => { const job = listChain.then(fn); listChain = job.catch(() => {}); return job; };
 // change()처럼 드라이브의 최신 목록에 바꾼 것만 적용하고, 저장된 목록을 돌려준다
-export const changeLists = fn => inLine(async () => {
-  await ensureSub();
-  const has = await findLists(), d = has ? await readLists() : { version: 1, places: [], wishes: [] };
-  fn(d); const text = JSON.stringify(d, null, 1);
-  if (has) await req(`${UP}/${ids.lists}?uploadType=media`, { method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: text });
-  else { ids.lists = (await json(UP + '?uploadType=multipart&fields=id', { method: 'POST', ...multipart({ name: LISTS, parents: [ids.sub], mimeType: 'application/json' }, text, 'application/json') })).id; store.set('ids', ids); }
-  return d;
-});
+// 위치는 앱을 열 때 확인해 두고, 저장할 때는 읽기와 쓰기 두 번만 다녀온다. 기다리는 동안 쌓인 변경은 한 번에 저장한다
+let waiting = [];
+export const changeLists = fn => new Promise((ok, no) => { waiting.push({ fn, ok, no }); inLine(flush); });
+async function flush() {
+  const q = waiting; waiting = []; if (!q.length) return;
+  try {
+    let d = null;
+    if (ids.lists) { try { d = await readLists(); } catch (e) { if (e.status !== 404) throw e; delete ids.lists; } }
+    if (!d) { await ensureSub(); d = await findLists() ? await readLists() : { version: 1, places: [], wishes: [] }; }
+    q.forEach(x => x.fn(d)); const text = JSON.stringify(d, null, 1);
+    if (ids.lists) await req(`${UP}/${ids.lists}?uploadType=media`, { method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: text });
+    else { ids.lists = (await json(UP + '?uploadType=multipart&fields=id', { method: 'POST', ...multipart({ name: LISTS, parents: [ids.sub], mimeType: 'application/json' }, text, 'application/json') })).id; store.set('ids', ids); }
+    q.forEach(x => x.ok(structuredClone(d)));
+  } catch (e) { q.forEach(x => x.no(e)); }
+}
 // 폴더는 한 번만 준비하고 사진은 여러 장을 함께 올린다
 let subReady = null;
 const sub = () => (subReady ||= inLine(ensureSub).catch(e => { subReady = null; throw e; }));

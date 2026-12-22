@@ -2,7 +2,7 @@
 const { chromium } = require('playwright'), http = require('http'), fs = require('fs'), path = require('path'), assert = require('assert');
 const root = path.join(__dirname, '..'), OUT = process.env.SHOTS;
 const types = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.png': 'image/png', '.webmanifest': 'application/manifest+json' };
-let fixed = [], fixCalls = 0, ver = '', aiFar = false, aiName = 'AI 카페';
+let failPatch = false, fixed = [], fixCalls = 0, ver = '', aiFar = false, aiName = 'AI 카페';
 const srv = http.createServer((q, s) => { let f = decodeURIComponent(q.url.split('?')[0]).replace('/app/', '/'); if (f === '/') f = '/index.html'; const p = path.join(root, f); if (!fs.existsSync(p)) { s.writeHead(404); return s.end(); } let b = fs.readFileSync(p); if (f === '/config.js') b = b.toString().replace(/VERSION = '[^']*'/, m => (ver ? `VERSION = '${ver}'` : m)).replace(/CLIENT_ID = '[^']*'/, "CLIENT_ID = 'test-client'"); s.writeHead(200, { 'Content-Type': types[path.extname(p)] || 'text/plain', 'Cache-Control': 'max-age=600' }); s.end(b); });
 (async () => {
   await new Promise(r => srv.listen(0, r)); const base = `http://localhost:${srv.address().port}/app/`;
@@ -19,7 +19,7 @@ const srv = http.createServer((q, s) => { let f = decodeURIComponent(q.url.split
     if (u.pathname.endsWith('/about')) return J({ user: { emailAddress: 'me@example.com' } });
     if (id === 'generateIds') return J({ ids: Array.from({ length: +u.searchParams.get('count') }, () => 'g' + ++n) });
     if (u.pathname.startsWith('/upload')) {
-      if (m === 'PATCH') { files.get(id).body = buf; return J({ id }); }
+      if (m === 'PATCH') { if (failPatch) return J({}, 400); files.get(id).body = buf; return J({ id }); }
       posts++; if (failUploads-- > 0) return J({}, failStatus);
       const bd = Buffer.from('--' + q.headers()['content-type'].split('boundary=')[1]), h = '\r\n\r\n', a = buf.indexOf(h) + 4, e = buf.indexOf(bd, a), c = buf.indexOf(h, e) + 4, z = buf.lastIndexOf(bd);
       const f = { createdTime: new Date().toISOString(), ...JSON.parse(buf.slice(a, e)), body: buf.slice(c, z - 2) }; f.id ||= 'f' + ++n; if (files.has(f.id)) return J({}, 409); files.set(f.id, f); return J({ id: f.id });
@@ -100,6 +100,8 @@ const srv = http.createServer((q, s) => { let f = decodeURIComponent(q.url.split
   await click('aifill'); await toast('2곳 중 2곳'); { const [a, , c] = lists().places; assert.deepEqual([a.addr, a.rg, a.la, a.guess, a.approx, a.kurl], ['경기 수원시 팔달구 1', '경기', 37.28, false, false, 'https://place.map.kakao.com/11']); assert.deepEqual([c.addr, c.rg, c.la], ['서울 강남구 2', '서울', 37.5]); } assert(!kCalls.some(s => /솔숲/.test(s))); assert(await p.locator('[data-a=aifill]').isDisabled());
   { const row = p.locator('.pl', { hasText: '체인점' }); await row.locator('button').first().click(); await click('pedit'); await click('kform'); await p.waitForSelector('[data-a=kpick]'); assert.equal(await p.locator('[data-a=kpick]').count(), 2); await p.locator('#k-list').scrollIntoViewIfNeeded(); await shot(); await p.locator('[data-a=kpick]').nth(1).click(); assert.equal(await p.inputValue('#f-a'), '부산 중구 3'); await click('psave'); await p.waitForSelector('.chips [data-t=부산]'); const c = lists().places[2]; assert.deepEqual([c.name, c.rg, c.la, c.kurl], ['체인점 부산점', '부산', 35.1, 'https://place.map.kakao.com/22']); assert.match(await p.locator('.more a.red').getAttribute('href'), /place\.map\.kakao\.com\/22/); await click('pdel'); await click('yes'); await toast('삭제했어요'); }
   await p.locator('.pl', { hasText: '이미 읽은' }).locator('button').first().click(); ok('카카오로 실제 주소와 핀 찾기, 여러 곳이면 첫 결과, 후보에서 바꾸기, 키 오류와 한도 안내');
+  // 뒤에서 저장하다 실패하면 화면의 변경을 지키고 다시 저장
+  { await p.waitForTimeout(200); const was = lists().places[0].hours; failPatch = true; if (!await p.locator('[data-a=pedit]').count()) await p.locator('.pl>button').first().click(); const nm = await p.locator('.pl [aria-expanded=true] b').innerText(); await click('pedit'); await p.fill('#f-h', '실패시험'); await click('psave'); await toast('저장하지 못했어요'); await p.waitForSelector('[data-a=resave]'); assert.match(await p.innerText('.more'), /실패시험/); assert(!lists().places.some(x => x.hours === '실패시험')); failPatch = false; await click('resave'); await toast('저장했어요'); assert(lists().places.some(x => x.name === nm && x.hours === '실패시험')); assert.equal(await p.locator('[data-a=resave]').count(), 0); ok('저장 실패를 알리고 다시 저장'); }
   // AI 분류 한 번으로 사진 읽기 → 카카오 위치까지, 못 찾으면 이유 표시
   { const f = [...files.values()].find(f => f.name === 'lists.json'), keepBody = f.body, had = new Set(files.keys()), n0 = lists().places.length;
     await addTo('padd', pics[7]); aiName = '온화'; await click('aifill'); await click('aigo'); await toast('1곳 중 1곳'); { const a = lists().places[0]; assert.deepEqual([a.name, a.addr, a.rg, a.la], ['온화', '대구 중구 5', '대구', 35.87]); }

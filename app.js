@@ -119,7 +119,7 @@ const sug = id => `<div class="edit">${counts().slice(0, 20).map(([t]) => `<butt
 const progress = (title, n, max) => { const p = $('#pg'); if (p && D.open) { p.value = n; $('#pn').textContent = `${n} / ${max}`; } else open(`<h2>${title}</h2><progress id="pg" max="${max}" value="${n}"></progress><p id="pn">${n} / ${max}</p><p>끝날 때까지 앱을 닫지 마세요.</p>`); };
 // 저장 작업 공통: 겹쳐 누르기 방지, 오류 안내
 async function work(fn) {
-  if (busy) return; busy = true; D.querySelectorAll('button').forEach(b => { b.disabled = true; });
+  if (busy) return toast('앞의 작업을 마무리하고 있어요. 잠시만 기다려 주세요.'); busy = true; D.querySelectorAll('button').forEach(b => { b.disabled = true; });
   try { await fn(); } catch (e) { console.error(e); if (D.open) D.close(); if (e instanceof drive.AuthError) notice = ''; toast(e.message || '문제가 생겼어요.'); draw(); }
   finally { busy = false; D.querySelectorAll('button').forEach(b => { b.disabled = false; }); }
 }
@@ -180,7 +180,7 @@ async function doUpload() {
   try { lock = await navigator.wakeLock?.request('screen'); } catch {} // 올리는 동안 화면이 꺼지지 않게
   try {
     const fresh = list.filter(f => !f.id), ids = fresh.length ? await drive.newIds(fresh.length) : []; fresh.forEach((f, i) => { f.id = ids[i]; f.at = new Date(at - i).toISOString(); });
-    r = await pool(list, 3, async f => { const p = job.make(f, v); await job.send(p, f); await drive.cacheImage(f.id, f.blob); progress('', ++n, total); return p; });
+    r = await pool(list, 5, async f => { const p = job.make(f, v); await job.send(p, f); await drive.cacheImage(f.id, f.blob); progress('', ++n, total); return p; });
     err = r.find(x => x.err)?.err; const done = r.filter(x => x.ok).map(x => x.ok);
     if (done.length) await job.commit(done);
   } catch (e) { err = e; r = []; } finally { lock?.release().catch(() => {}); }
@@ -225,7 +225,7 @@ async function aiRun() {
 }
 
 /* ---- 버튼 동작 ---- */
-const extras = createExtras({ draw, open, close: () => D.open && D.close(), foot, toast, work, ready, pic, shrink, watch, banner, loading: () => loading, ai, pool, progress, settings, openUpload, max: MAX_FILES,
+const extras = createExtras({ draw, open, close: () => D.open && D.close(), foot, toast, work, ready, pic, shrink, watch, banner, loading: () => loading, ai, pool, progress, settings, openUpload, max: MAX_FILES, busyView: () => busy || D.open,
   confirmDelete: (title, fn) => { yes = fn; open(`<h2>${esc(title)}</h2><p>사진과 내용이 드라이브에서 완전히 삭제되고, 되돌릴 수 없어요.</p>${foot(cancel, '<button class="red" data-a="yes">삭제</button>')}`); } });
 const A = {
   ...extras.actions,
@@ -262,7 +262,7 @@ const A = {
   savekey() { const k = $('#s-key').value.trim(), m = $('#s-model').value; if (k && !m) return toast('모델 불러오기를 눌러 주세요.'); store.set('aiKey', k || null); store.set('aiModel', k ? m : null); store.set('kakaoKey', $('#s-kakao').value.trim() || null); D.close(); draw(); toast('저장했어요'); },
   logout() { drive.forget(); drive.clearCache(); location.replace(drive.homeUrl()); },
 };
-document.addEventListener('click', e => { if (busy) return; if (e.target === D) return D.close(); const b = e.target.closest('[data-a]'); if (b) A[b.dataset.a](b); });
+document.addEventListener('click', e => { if (busy) { if (e.target.closest('[data-a]')) toast('앞의 작업을 마무리하고 있어요. 잠시만 기다려 주세요.'); return; } if (e.target === D) return D.close(); const b = e.target.closest('[data-a]'); if (b) A[b.dataset.a](b); });
 D.addEventListener('cancel', e => { if (busy) e.preventDefault(); });
 document.addEventListener('input', e => { if (e.target.id === 'q') { q = e.target.value; shown = PAGE; $('#res').innerHTML = boardsHtml(); after($('#res')); } });
 document.addEventListener('change', async e => {
@@ -279,6 +279,9 @@ document.addEventListener('change', async e => {
 let lc = cols(); addEventListener('resize', () => { if (cols() !== lc) { lc = cols(); draw(); } });
 document.addEventListener('visibilitychange', () => { if (!document.hidden && !busy && !D.open && !sel && view !== 'food') draw(); });
 
+// 예상 못 한 오류도 화면에 보여준다
+addEventListener('error', e => { if (e.message) toast('오류: ' + e.message); });
+addEventListener('unhandledrejection', e => toast('오류: ' + (e.reason?.message || e.reason)));
 notice = drive.finishLogin();
 draw(1); refresh();
 navigator.storage?.persist?.().catch(() => {});

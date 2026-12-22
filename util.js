@@ -17,7 +17,10 @@ export async function pool(items, n, fn) {
 // 응답이 없으면 기다리지 않고 끊는 fetch
 export async function fetchT(url, opt = {}, ms = 45000) {
   const c = new AbortController(), t = setTimeout(() => c.abort(), ms);
-  try { return await fetch(url, { ...opt, signal: c.signal }); }
+  try { // 본문까지 받아야 끝난 것으로 본다
+    const r = await fetch(url, { ...opt, signal: c.signal }), b = await r.arrayBuffer();
+    return new Response(b.byteLength ? b : null, { status: r.status, headers: r.headers });
+  }
   catch (e) { throw Object.assign(new Error(c.signal.aborted ? '응답이 없어요. 인터넷 상태를 확인하고 다시 해 주세요.' : '인터넷 연결을 확인해 주세요.'), { timeout: c.signal.aborted }); }
   finally { clearTimeout(t); }
 }
